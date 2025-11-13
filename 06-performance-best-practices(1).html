@@ -1,0 +1,1091 @@
+<!--
+教案（40 分钟）：06 性能与最佳实践
+
+【目标】
+- 能识别并避免常见性能坑：频繁插入/强制同步布局/重复绑定
+- 掌握批量更新策略、一处绑定的事件委托、节流/防抖
+- 会用 DevTools 粗测耗时并比较两种实现
+
+【课前准备（2 分）】
+- 打开本文件；Console 与 Performance 面板就绪
+
+【0–5 分｜性能思维】
+- 原则：少次、少范围、少重排；用工具验证（而非凭感觉）
+
+【5–15 分｜批量更新与一次性渲染】
+- 反例：循环 append → 多次重排
+- 正例：拼接字符串/片段 → 一次性 html；或 detached DOM 再挂载
+- 实操：点击“逐项 append（慢）/一次性 html（快）”，对比 time
+
+【15–25 分｜事件委托与监听管理】
+- 动态元素不要逐一绑定；容器一次绑定（委托）
+- 解绑策略：命名空间/统一销毁点
+- 实操：生成 100 个按钮，用委托在 #panel 上监听
+
+【25–32 分｜节流/防抖（交互降噪）】
+- throttle：固定间隔触发（如 scroll）
+- debounce：停止一段时间后触发（如 resize）
+- 实操：点击按钮/缩放窗口，观察日志节流/防抖效果
+
+【32–37 分｜其他建议（扫盲）】
+- 读写分离：先读再写，避免交替导致强制同步布局
+- 缓存选择器结果；减少全局查找
+- 动画只动 transform/opacity；图片懒加载；大列表做虚拟滚动（点到为止）
+
+【37–40 分｜练习与复盘】
+- 练习 A：把 loop append 改成构建片段后一次 append（字符串已提供）
+- 练习 B：给 click 回调加节流；比较有无节流对 CPU 曲线的影响
+- 复盘：批量更新→委托→节流/防抖→读写分离与缓存
+
+【讲师脚本】
+- 06:00 展示两种渲染的耗时差
+- 18:00 改为委托，解释为何动态元素也能生效
+- 28:00 演示节流/防抖的时序与应用场景
+-->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>06 性能与最佳实践</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; padding: 24px; }
+    .row { display:grid; grid-template-columns: 1fr 1fr; gap:16px; }
+    .card { border: 1px solid #d0d7de; border-radius: 8px; padding: 12px; margin: 8px 0; }
+    ul.items { display:grid; grid-template-columns: repeat(4, 1fr); gap:6px; }
+    .items li { border:1px solid #eee; border-radius:6px; padding:6px; }
+    pre { background:#0b1020; color:#d0d7de; padding:10px; border-radius:8px; overflow:auto; max-height:200px; font-size:13px; }
+    .muted { color: #6e7781; font-size: 14px; }
+    table.tbl { width: 100%; border-collapse: collapse; margin-top: 8px; }
+    .tbl th, .tbl td { border: 1px solid #e5e7eb; padding: 6px; font-size: 14px; }
+    .tbl th { background: #f8fafc; text-align: left; }
+    .btn { padding: 6px 12px; margin: 4px; border: 1px solid #d0d7de; border-radius: 4px; cursor: pointer; }
+    .btn:hover { background: #f6f8fa; }
+    .highlight { background: #fff7ed; padding: 2px 4px; border-radius: 3px; }
+  </style>
+</head>
+<body>
+  <h1>06 性能与最佳实践</h1>
+
+  <div class="card">
+    <p class="muted">本章要点速查</p>
+    <ul class="muted">
+      <li>批量更新：避免循环 <code>append()</code>；使用字符串拼接 + <code>.html()</code> 或文档片段一次性插入。</li>
+      <li>事件委托：动态元素使用 <code>$(container).on('click', selector, fn)</code> 一次绑定，避免重复绑定。</li>
+      <li>节流/防抖：<code>throttle</code> 固定间隔触发（scroll），<code>debounce</code> 停止后触发（resize）。</li>
+      <li>读写分离：先批量读取，再批量写入，避免交替导致强制同步布局。</li>
+      <li>选择器缓存：将 <code>$('#id')</code> 结果保存为变量，避免重复查找。</li>
+      <li>动画优化：优先使用 <code>transform</code> 和 <code>opacity</code>，避免动画 <code>left/width</code> 等布局属性。</li>
+      <li>DOM 操作优化：使用 <code>.detach()</code> 临时移除元素，批量操作后再插入；使用 <code>.end()</code> 回溯选择器链。</li>
+      <li>事件清理：使用 <code>.off()</code> 及时解绑事件，使用命名空间便于管理；使用 <code>.stop()</code> 停止动画避免累积。</li>
+      <li>工具方法：使用 <code>$.grep()</code> / <code>$.map()</code> / <code>$.each()</code> 处理数组；使用 <code>$.noop</code> 作为空函数。</li>
+      <li>选择器优化：使用 <code>.children()</code> 代替 <code>.find()</code> 限制范围；使用 <code>.slice()</code> 限制处理数量。</li>
+    </ul>
+    <table class="tbl">
+      <thead>
+        <tr><th>优化点</th><th>反例（慢）</th><th>正例（快）</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>DOM 插入</td><td>循环 append()</td><td>字符串拼接 + html() / 文档片段</td></tr>
+        <tr><td>事件绑定</td><td>每个元素单独绑定</td><td>容器委托一次绑定</td></tr>
+        <tr><td>选择器查找</td><td>多次调用 $('#id')</td><td>缓存为变量 const $el = $('#id')</td></tr>
+        <tr><td>样式读写</td><td>读→写→读→写交替</td><td>先批量读，再批量写</td></tr>
+        <tr><td>频繁事件</td><td>每次触发都执行</td><td>throttle/debounce 限制频率</td></tr>
+        <tr><td>动画属性</td><td>animate({left, width})</td><td>CSS transform/opacity</td></tr>
+        <tr><td>DOM 临时移除</td><td>remove() 后重新创建</td><td>detach() 保留数据/事件，批量操作后插入</td></tr>
+        <tr><td>选择器链</td><td>重复选择器调用</td><td>.end() 回溯上一个集合</td></tr>
+        <tr><td>事件清理</td><td>不清理事件导致内存泄漏</td><td>.off() 解绑，命名空间管理</td></tr>
+        <tr><td>动画累积</td><td>连续触发动画导致队列堆积</td><td>.stop(true, true) 清空并跳转到结束</td></tr>
+        <tr><td>数组处理</td><td>原生循环 + 条件判断</td><td>$.grep() / $.map() / $.each() 工具方法</td></tr>
+        <tr><td>选择器范围</td><td>.find() 搜索所有后代</td><td>.children() 只搜索直接子元素</td></tr>
+        <tr><td>处理数量</td><td>处理所有匹配元素</td><td>.slice(0, n) 限制处理数量</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <p class="muted">批量更新与一次性渲染：避免频繁 DOM 操作触发布局重排。</p>
+    <div class="row">
+    <div class="card">
+      <p>批量插入：用字符串/文档片段一次性 update，避免循环 append 触发布局。</p>
+      <p>
+        <button id="slow">逐项 append（慢）</button>
+        <button id="fast">一次性 html（快）</button>
+        <button id="clear">清空</button>
+      </p>
+      <ul id="list" class="items"></ul>
+      <pre id="log"></pre>
+    </div>
+    <div class="card">
+      <p class="muted">方法对比：字符串拼接 vs 文档片段 vs 循环 append。</p>
+      <p>
+        <button id="btnMethod1">方法1: 循环 append（最慢）</button>
+        <button id="btnMethod2">方法2: 字符串拼接（快）</button>
+        <button id="btnMethod3">方法3: 文档片段（最快）</button>
+        <button id="btnClear1">清空</button>
+      </p>
+      <ul id="listMethods" class="items"></ul>
+      <pre id="methodsOut"></pre>
+    </div>
+  </div>
+
+  <div class="card">
+    <p class="muted">事件委托 vs 直接绑定：动态元素的处理效率。</p>
+    <p>
+      <button id="add100">生成 100 个按钮（委托方式）</button>
+      <button id="add100Direct">生成 100 个按钮（直接绑定）</button>
+      <button id="clearDeleg">清空</button>
+    </p>
+    <div id="panel"></div>
+    <div id="panelDirect"></div>
+    <pre id="delegOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">节流 (throttle)：固定间隔触发，适用于 scroll/mousemove 等高频事件。</p>
+    <div id="scrollArea" style="height:200px; overflow:auto; border:1px dashed #d0d7de; padding:8px; background:#f6f8fa;">
+      <div style="height:1000px;">滚动区域（滚动时触发事件）</div>
+    </div>
+    <p>
+      <button id="btnThrottleOn">开启节流（200ms）</button>
+      <button id="btnThrottleOff">关闭节流</button>
+    </p>
+    <pre id="throttleOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">防抖 (debounce)：停止一段时间后触发，适用于 resize/input 等事件。</p>
+    <p>
+      <input id="debounceInput" type="text" placeholder="输入内容（防抖 300ms）" style="width:100%; padding:6px; margin:4px 0;" />
+      <button id="btnResizeDebounce">调整窗口大小（防抖 500ms）</button>
+    </p>
+    <pre id="debounceOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">选择器缓存：避免重复查找 DOM 元素。</p>
+    <p>
+      <button id="btnNoCache">非缓存（慢）</button>
+      <button id="btnCache">缓存选择器（快）</button>
+      <button id="btnCacheCompare">性能对比</button>
+    </p>
+    <div id="cacheDemo" style="padding:20px; border:1px dashed #d0d7de; margin:8px 0;">测试元素</div>
+    <pre id="cacheOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">读写分离：避免强制同步布局（Layout Thrashing）。</p>
+    <p>
+      <button id="btnReadWriteBad">读写交替（慢，强制同步布局）</button>
+      <button id="btnReadWriteGood">读写分离（快，批量操作）</button>
+      <button id="btnReadWriteCompare">性能对比</button>
+    </p>
+    <div id="readWriteDemo" style="display:flex; gap:8px; margin:8px 0;">
+      <div class="rw-box" style="width:100px; height:100px; background:#f59e0b;">1</div>
+      <div class="rw-box" style="width:100px; height:100px; background:#10b981;">2</div>
+      <div class="rw-box" style="width:100px; height:100px; background:#4e79a7;">3</div>
+    </div>
+    <pre id="readWriteOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">动画性能：transform/opacity vs left/width 的性能对比。</p>
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:16px;">
+      <div>
+        <p class="muted">animate(left) - 触发布局</p>
+        <div style="position:relative; height:60px; border:1px dashed #d0d7de;">
+          <div id="animLeft" style="position:absolute; width:50px; height:50px; background:#b42318; left:0;"></div>
+        </div>
+        <button id="btnAnimLeft">动画 left</button>
+      </div>
+      <div>
+        <p class="muted">transform - 仅合成</p>
+        <div style="position:relative; height:60px; border:1px dashed #d0d7de;">
+          <div id="animTransform" style="position:absolute; width:50px; height:50px; background:#10b981; left:0;"></div>
+        </div>
+        <button id="btnAnimTransform">动画 transform</button>
+      </div>
+    </div>
+    <pre id="animOut"></pre>
+    <p class="muted" style="font-size:12px; margin-top:8px;">
+      提示：打开 DevTools Performance 面板记录，对比两种动画的性能差异。
+      transform/opacity 仅触发合成层，不触发布局和重绘，性能更优。
+    </p>
+  </div>
+
+  <div class="card">
+    <p class="muted">实战综合示例：列表渲染 + 事件委托 + 节流。</p>
+    <p>
+      <button id="btnRenderList">渲染列表（优化版）</button>
+      <button id="btnClearList">清空列表</button>
+      <input id="listSearch" type="text" placeholder="搜索（防抖 300ms）" style="width:100%; padding:6px; margin:4px 0;" />
+    </p>
+    <ul id="optimizedList" class="items"></ul>
+    <pre id="optimizedOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">.detach() 详解：临时移除元素，保留数据和事件，批量操作后插入。</p>
+    <p>
+      <button id="btnDetachRemove">remove() vs detach()</button>
+      <button id="btnDetachBatch">detach() 批量操作</button>
+      <button id="btnDetachCompare">性能对比</button>
+    </p>
+    <div id="detachDemo" style="border:1px solid #d0d7de; padding:10px; margin:8px 0;">
+      <div class="detach-item" style="padding:8px; margin:4px 0; background:#f0f9ff;">项目 1</div>
+      <div class="detach-item" style="padding:8px; margin:4px 0; background:#f0f9ff;">项目 2</div>
+      <div class="detach-item" style="padding:8px; margin:4px 0; background:#f0f9ff;">项目 3</div>
+    </div>
+    <pre id="detachOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">.end() 详解：回溯选择器链，避免重复选择。</p>
+    <div id="endDemo" style="border:1px solid #d0d7de; padding:10px; margin:8px 0;">
+      <ul class="end-list">
+        <li>列表项 1</li>
+        <li>列表项 2</li>
+        <li>列表项 3</li>
+      </ul>
+      <p class="end-para">段落 1</p>
+      <p class="end-para">段落 2</p>
+    </div>
+    <p>
+      <button id="btnEndDemo">.end() 演示</button>
+      <button id="btnEndCompare">对比（无 .end()）</button>
+    </p>
+    <pre id="endOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">事件清理：.off() 解绑和命名空间管理，避免内存泄漏。</p>
+    <div id="offDemo" style="border:1px solid #d0d7de; padding:10px; margin:8px 0;">
+      <button class="btn-off" data-id="1">按钮 1</button>
+      <button class="btn-off" data-id="2">按钮 2</button>
+      <button class="btn-off" data-id="3">按钮 3</button>
+    </div>
+    <p>
+      <button id="btnOffBind">绑定事件（命名空间）</button>
+      <button id="btnOffUnbind">解绑所有事件</button>
+      <button id="btnOffNamespace">解绑命名空间事件</button>
+    </p>
+    <pre id="offOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">动画停止：.stop() / .finish() 避免动画累积。</p>
+    <div style="position:relative; height:80px; border:1px dashed #d0d7de; margin:8px 0;">
+      <div id="stopDemo" style="position:absolute; width:50px; height:50px; background:#b42318; left:0;"></div>
+    </div>
+    <p>
+      <button id="btnStopBasic">连续触发动画（累积问题）</button>
+      <button id="btnStopFix">使用 .stop() 修复</button>
+      <button id="btnFinish">使用 .finish() 立即完成</button>
+    </p>
+    <pre id="stopOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">工具方法：$.grep() / $.map() / $.each() / $.noop 性能优化。</p>
+    <p>
+      <button id="btnGrep">$.grep() 过滤数组</button>
+      <button id="btnMap">$.map() 映射数组</button>
+      <button id="btnEach">$.each() 遍历</button>
+      <button id="btnNoop">$.noop 空函数</button>
+    </p>
+    <pre id="utilOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">选择器优化：.children() vs .find() 和 .slice() 限制范围。</p>
+    <div id="selectorDemo" style="border:1px solid #d0d7de; padding:10px; margin:8px 0;">
+      <div class="child-item">直接子元素 1</div>
+      <div class="child-item">直接子元素 2</div>
+      <div>
+        <div class="child-item">嵌套子元素</div>
+      </div>
+    </div>
+    <p>
+      <button id="btnFind">.find() 所有后代</button>
+      <button id="btnChildren">.children() 直接子元素</button>
+      <button id="btnSlice">.slice(0, 2) 限制数量</button>
+    </p>
+    <pre id="selectorOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">$.contains() 和 $.unique() / $.uniqueSort() 性能工具。</p>
+    <div id="containsDemo" style="border:1px solid #d0d7de; padding:10px; margin:8px 0;">
+      <div id="parent">父元素</div>
+      <div id="child">子元素</div>
+    </div>
+    <div id="uniqueSource" style="display:none;">
+      <span class="unique-item" data-name="Alpha">Alpha</span>
+      <span class="unique-item" data-name="Beta">Beta</span>
+      <span class="unique-item" data-name="Gamma">Gamma</span>
+    </div>
+    <p>
+      <button id="btnContains">$.contains() 检查</button>
+      <button id="btnUnique">$.uniqueSort() 去重</button>
+    </p>
+    <pre id="containsOut"></pre>
+  </div>
+
+  <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+  <script>
+    const $log = $('#log');
+    function timeit(name, fn){
+      const t = performance.now(); fn(); $log.text(`${name}: ${(performance.now()-t).toFixed(1)}ms`);
+    }
+
+    // 慢：循环 append
+    $('#slow').on('click', function(){
+      timeit('loop append', function(){
+        const $ul = $('#list').empty();
+        for (let i=0;i<1000;i++) $ul.append(`<li>项 ${i}</li>`);
+      });
+    });
+
+    // 快：一次性 html
+    $('#fast').on('click', function(){
+      timeit('one html', function(){
+        const buf = [];
+        for (let i=0;i<1000;i++) buf.push(`<li>项 ${i}</li>`);
+        $('#list').html(buf.join(''));
+      });
+    });
+    $('#clear').on('click', function(){ $('#list').empty(); $log.text(''); });
+
+    // 委托 + 防抖/节流
+    function throttle(fn, wait){
+      let last=0; return function(...args){ const now=Date.now(); if(now-last>=wait){ last=now; fn.apply(this,args); } };
+    }
+    function debounce(fn, wait){
+      let t; return function(...args){ clearTimeout(t); t=setTimeout(()=>fn.apply(this,args), wait); };
+    }
+
+    $('#add100').on('click', function(){
+      const html = Array.from({length:100}, (_,i)=>`<button class="btn" data-i="${i}">BTN ${i}</button>`).join(' ');
+      $('#panel').html(html);
+    });
+
+    // 事件委托一次绑定
+    $('#panel').on('click', 'button.btn', throttle(function(){
+      // 频繁点击也被节流
+      document.title = 'clicked @ ' + Date.now();
+    }, 200));
+
+    // 窗口 resize 处理：防抖
+    $(window).on('resize', debounce(function(){
+      console.log('resized to', window.innerWidth);
+    }, 300));
+
+    // 选择器缓存 vs 非缓存（粗略演示）
+    $('#cache').on('click', function(){
+      const N = 5000;
+      console.time('nocache');
+      for(let i=0;i<N;i++){ $('#panel').attr('data-x', i); }
+      console.timeEnd('nocache');
+      const $p = $('#panel');
+      console.time('cache');
+      for(let i=0;i<N;i++){ $p.attr('data-y', i); }
+      console.timeEnd('cache');
+    });
+
+    // ========== 方法对比：字符串拼接 vs 文档片段 ==========
+    const $methodsOut = $('#methodsOut');
+    function methodsLog(msg) { $methodsOut.text($methodsOut.text() + msg + '\n'); }
+    $('#btnMethod1').on('click', function(){
+      $methodsOut.text('');
+      const $ul = $('#listMethods').empty();
+      const start = performance.now();
+      for(let i=0; i<500; i++){
+        $ul.append(`<li>项 ${i}</li>`);
+      }
+      methodsLog(`方法1: 循环 append - ${(performance.now()-start).toFixed(1)}ms`);
+      methodsLog('❌ 每次 append 都可能触发布局重排');
+    });
+    $('#btnMethod2').on('click', function(){
+      $methodsOut.text('');
+      const $ul = $('#listMethods').empty();
+      const start = performance.now();
+      const buf = [];
+      for(let i=0; i<500; i++){
+        buf.push(`<li>项 ${i}</li>`);
+      }
+      $ul.html(buf.join(''));
+      methodsLog(`方法2: 字符串拼接 + html() - ${(performance.now()-start).toFixed(1)}ms`);
+      methodsLog('✅ 一次性插入，只触发一次布局');
+    });
+    $('#btnMethod3').on('click', function(){
+      $methodsOut.text('');
+      const $ul = $('#listMethods').empty();
+      const start = performance.now();
+      const frag = document.createDocumentFragment();
+      for(let i=0; i<500; i++){
+        const li = document.createElement('li');
+        li.textContent = `项 ${i}`;
+        frag.appendChild(li);
+      }
+      $ul[0].appendChild(frag);
+      methodsLog(`方法3: 文档片段 - ${(performance.now()-start).toFixed(1)}ms`);
+      methodsLog('✅ 最快，原生 API，无需字符串拼接');
+    });
+    $('#btnClear1').on('click', function(){
+      $('#listMethods').empty();
+      $methodsOut.text('');
+    });
+
+    // ========== 事件委托 vs 直接绑定 ==========
+    const $delegOut = $('#delegOut');
+    function delegLog(msg) { $delegOut.text($delegOut.text() + msg + '\n'); }
+    let clickCount = 0;
+
+    // 委托方式：一次绑定，处理所有动态元素
+    $('#panel').on('click', 'button.btn-deleg', function(){
+      clickCount++;
+      delegLog(`委托: 点击了按钮 ${$(this).data('i')} (总计 ${clickCount} 次)`);
+    });
+
+    $('#add100').on('click', function(){
+      $delegOut.text('');
+      const start = performance.now();
+      const html = Array.from({length:100}, (_,i)=>`<button class="btn btn-deleg" data-i="${i}">BTN ${i}</button>`).join(' ');
+      $('#panel').html(html);
+      delegLog(`委托方式: 生成 100 个按钮 - ${(performance.now()-start).toFixed(1)}ms`);
+      delegLog('✅ 无需为每个按钮绑定事件');
+    });
+
+    // 直接绑定：每个元素单独绑定
+    $('#add100Direct').on('click', function(){
+      $delegOut.text('');
+      const start = performance.now();
+      $('#panelDirect').empty();
+      for(let i=0; i<100; i++){
+        const $btn = $('<button/>', {class: 'btn btn-direct', text: `BTN ${i}`, data: {i: i}});
+        $btn.on('click', function(){
+          clickCount++;
+          delegLog(`直接绑定: 点击了按钮 ${$(this).data('i')} (总计 ${clickCount} 次)`);
+        });
+        $('#panelDirect').append($btn);
+      }
+      delegLog(`直接绑定: 生成 100 个按钮 - ${(performance.now()-start).toFixed(1)}ms`);
+      delegLog('❌ 需要为每个按钮绑定事件，内存占用大');
+    });
+    $('#clearDeleg').on('click', function(){
+      $('#panel, #panelDirect').empty();
+      $delegOut.text('');
+      clickCount = 0;
+    });
+
+    // ========== 节流 (throttle) ==========
+    const $throttleOut = $('#throttleOut');
+    function throttleLog(msg) { $throttleOut.text($throttleOut.text() + msg + '\n'); }
+    let throttleEnabled = false;
+    let scrollCount = 0;
+
+    function throttle(fn, wait){
+      // 节流：固定时间窗口内至多执行一次
+      // 与防抖（停止触发一段时间后才执行最后一次）不同
+      // 适用于 scroll/resize 等连续触发的场景
+      let last = 0;
+      return function(...args){
+        const now = Date.now();
+        if(now - last >= wait){
+          last = now;
+          fn.apply(this, args);
+        }
+      };
+    }
+
+    const throttledScroll = throttle(function(){
+      scrollCount++;
+      throttleLog(`节流触发: ${scrollCount} (每 200ms 最多一次)`);
+    }, 200);
+
+    const normalScroll = function(){
+      scrollCount++;
+      throttleLog(`未节流: ${scrollCount} (每次滚动都触发)`);
+    };
+
+    const $scrollArea = $('#scrollArea');
+    $('#btnThrottleOn').on('click', function(){
+      throttleEnabled = true;
+      scrollCount = 0;
+      $throttleOut.text('');
+      $scrollArea.off('scroll').on('scroll', throttledScroll);
+      throttleLog('节流已开启（200ms 间隔）');
+    });
+    $('#btnThrottleOff').on('click', function(){
+      throttleEnabled = false;
+      scrollCount = 0;
+      $throttleOut.text('');
+      $scrollArea.off('scroll').on('scroll', normalScroll);
+      throttleLog('节流已关闭（每次滚动都触发）');
+    });
+
+    // ========== 防抖 (debounce) ==========
+    const $debounceOut = $('#debounceOut');
+    function debounceLog(msg) { $debounceOut.text($debounceOut.text() + msg + '\n'); }
+    //这是一个典型的“防抖”函数：你把原始函数 fn 和等待时间 wait 传给 debounce，它会返回一个新的包装函数。只要你在 wait 毫秒内反复调用这个包装函数，之前的定时器都会被清除，直到最后一次调用后静等 wait 毫秒才真正执行 fn。常用来“把频繁触发的事件（比如输入、窗口滚动）合并成最后一次”的触发。
+    function debounce(fn, wait){
+      let timer;
+      return function(...args){
+        clearTimeout(timer);
+        timer = setTimeout(() => fn.apply(this, args), wait);
+      };
+    }
+
+    let inputCount = 0;
+    const debouncedInput = debounce(function(val){
+      inputCount++;
+      debounceLog(`防抖触发: "${val}" (输入停止 300ms 后)`);
+    }, 300);
+
+    $('#debounceInput').on('input', function(){
+      inputCount++;
+      const val = $(this).val();
+      debounceLog(`输入中: "${val}" (实时触发 ${inputCount} 次)`);
+      debouncedInput(val);
+    });
+
+    let resizeCount = 0;
+    const debouncedResize = debounce(function(){
+      resizeCount++;
+      debounceLog(`窗口大小调整: ${window.innerWidth}x${window.innerHeight} (停止调整 500ms 后)`);
+    }, 500);
+
+    $('#btnResizeDebounce').on('click', function(){
+      resizeCount = 0;
+      debounceLog('已绑定 resize 防抖（500ms），请调整窗口大小');
+      $(window).off('resize.debounce').on('resize.debounce', debouncedResize);
+    });
+
+    // ========== 选择器缓存 ==========
+    const $cacheOut = $('#cacheOut');
+    function cacheLog(msg) { $cacheOut.text($cacheOut.text() + msg + '\n'); }
+    $('#btnNoCache').on('click', function(){
+      $cacheOut.text('');
+      const start = performance.now();
+      const N = 1000;
+      for(let i=0; i<N; i++){
+        $('#cacheDemo').text(`非缓存 ${i}`);
+      }
+      cacheLog(`非缓存: ${(performance.now()-start).toFixed(1)}ms (每次查找 DOM)`);
+      cacheLog('❌ 重复调用 $() 查找元素');
+    });
+    $('#btnCache').on('click', function(){
+      $cacheOut.text('');
+      // 缓存：先把查到的 jQuery 对象存入变量，后续循环里直接复用
+      // 避免每次都调用 $('#cacheDemo') 重新查 DOM（选择器解析 + 元素搜索）
+      const $demo = $('#cacheDemo');
+      const start = performance.now();
+      const N = 1000;
+      for(let i=0; i<N; i++){
+        $demo.text(`缓存 ${i}`);
+      }
+      cacheLog(`缓存: ${(performance.now()-start).toFixed(1)}ms (只查找一次)`);
+      cacheLog('✅ 缓存选择器结果，避免重复查找');
+    });
+    $('#btnCacheCompare').on('click', function(){
+      $cacheOut.text('');
+      const N = 5000;
+      
+      // 非缓存
+      // ❌ 每次循环都执行 $('#cacheDemo')：重复解析选择器、遍历 DOM
+      const start1 = performance.now();
+      for(let i=0; i<N; i++){
+        $('#cacheDemo').attr('data-x', i);
+      }
+      const time1 = performance.now() - start1;
+      
+      // 缓存
+      // ✅ 只查一次 DOM，后续直接复用已获取的节点引用
+      const $demo = $('#cacheDemo');
+      const start2 = performance.now();
+      for(let i=0; i<N; i++){
+        $demo.attr('data-y', i);
+      }
+      const time2 = performance.now() - start2;
+      
+      cacheLog(`性能对比 (${N} 次操作):`);
+      cacheLog(`非缓存: ${time1.toFixed(1)}ms`);
+      cacheLog(`缓存: ${time2.toFixed(1)}ms`);
+      cacheLog(`提升: ${((time1-time2)/time1*100).toFixed(1)}%`);
+    });
+
+    // ========== 读写分离 ==========
+    const $readWriteOut = $('#readWriteOut');
+    function readWriteLog(msg) { $readWriteOut.text($readWriteOut.text() + msg + '\n'); }
+    $('#btnReadWriteBad').on('click', function(){
+      $readWriteOut.text('');
+      const start = performance.now();
+      const $boxes = $('.rw-box');
+      
+      // 反例：读写交替，强制同步布局
+      for(let i=0; i<10; i++){
+        const h = $boxes.eq(0).height(); // 读
+        $boxes.eq(1).height(h + 10); // 写
+        const w = $boxes.eq(1).width(); // 读
+        $boxes.eq(2).width(w + 10); // 写
+      }
+      
+      readWriteLog(`读写交替: ${(performance.now()-start).toFixed(1)}ms`);
+      readWriteLog('❌ 每次读写都强制浏览器立即计算布局');
+      $boxes.css({width: '', height: ''});
+    });
+    $('#btnReadWriteGood').on('click', function(){
+      $readWriteOut.text('');
+      const start = performance.now();
+      const $boxes = $('.rw-box');
+      
+      // 正例：先批量读，再批量写
+      // 第一步：集中读取，避免读写交替导致的即时 reflow
+      const heights = [];
+      const widths = [];
+      for(let i=0; i<10; i++){
+        heights.push($boxes.eq(0).height());
+        widths.push($boxes.eq(1).width());
+      }
+      
+      // 第二步：集中写入，浏览器可批量合并这些写操作
+      // 即使仍然在循环里写，但因不再穿插读操作，布局计算会被大幅减少
+      for(let i=0; i<10; i++){
+        $boxes.eq(1).height(heights[i] + 10);
+        $boxes.eq(2).width(widths[i] + 10);
+      }
+      
+      readWriteLog(`读写分离: ${(performance.now()-start).toFixed(1)}ms`);
+      readWriteLog('✅ 先批量读，再批量写，浏览器可以批量优化');
+      $boxes.css({width: '', height: ''});
+    });
+    $('#btnReadWriteCompare').on('click', function(){
+      $readWriteOut.text('');
+      const N = 100;
+      const $boxes = $('.rw-box');
+      
+      // 读写交替
+      const start1 = performance.now();
+      for(let i=0; i<N; i++){
+        const h = $boxes.eq(0).height();
+        $boxes.eq(1).height(h + 1);
+      }
+      const time1 = performance.now() - start1;
+      $boxes.css({height: ''});
+      
+      // 读写分离
+      const heights = Array.from({length: N}, () => $boxes.eq(0).height());
+      const start2 = performance.now();
+      heights.forEach((h, i) => {
+        $boxes.eq(1).height(h + 1);
+      });
+      const time2 = performance.now() - start2;
+      $boxes.css({height: ''});
+      
+      readWriteLog(`性能对比 (${N} 次操作):`);
+      readWriteLog(`读写交替: ${time1.toFixed(1)}ms`);
+      readWriteLog(`读写分离: ${time2.toFixed(1)}ms`);
+      readWriteLog(`提升: ${((time1-time2)/time1*100).toFixed(1)}%`);
+    });
+
+    // ========== 动画性能对比 ==========
+    const $animOut = $('#animOut');
+    function animLog(msg) { $animOut.text($animOut.text() + msg + '\n'); }
+    $('#btnAnimLeft').on('click', function(){
+      animLog('动画 left（触发布局/重绘）');
+      const $el = $('#animLeft');
+      $el.css({left: '0px'});
+
+      // animate(left) 会修改布局属性 -> 触发 Layout + Paint + Composite
+      $el.animate({left: '200px'}, 1000, function(){
+        animLog('动画完成 - Layout + Paint + Composite（多步渲染流程）');
+      });
+    });
+    $('#btnAnimTransform').on('click', function(){
+      animLog('动画 transform（仅合成层）');
+      const $el = $('#animTransform');
+      $el.css({transform: 'translateX(0px)', transition: ''});
+
+      // 使用 CSS transition 来触发 GPU 合成层，仅走 Composite 步骤
+      requestAnimationFrame(function(){
+        $el.css({
+          transition: 'transform 1s ease',
+          transform: 'translateX(200px)'
+        });
+      });
+
+      $el.one('transitionend', function(){
+        animLog('动画完成 - 仅 Composite，跳过 Layout/Paint');
+        animLog('✅ transform 适合位移动画，减少主线程工作量');
+        $el.css({transform: 'translateX(0px)'});
+      });
+    });
+
+    // ========== 实战综合示例 ==========
+    const $optimizedOut = $('#optimizedOut');
+    function optimizedLog(msg) { $optimizedOut.text($optimizedOut.text() + msg + '\n'); }
+    let listData = [];
+
+    // 使用防抖优化搜索
+    const debouncedSearch = debounce(function(keyword){
+      const filtered = listData.filter(item => item.includes(keyword));
+      optimizedLog(`搜索 "${keyword}": 找到 ${filtered.length} 条结果`);
+      renderFilteredList(filtered);
+    }, 300);
+
+    function renderFilteredList(data){
+      const start = performance.now();
+      const html = data.map((item, i) => `<li data-id="${i}">${item}</li>`).join('');
+      $('#optimizedList').html(html);
+      optimizedLog(`渲染 ${data.length} 项: ${(performance.now()-start).toFixed(1)}ms`);
+    }
+
+    $('#btnRenderList').on('click', function(){
+      $optimizedOut.text('');
+      const start = performance.now();
+      listData = Array.from({length: 200}, (_, i) => `项目 ${i + 1}`);
+      
+      // 批量渲染（字符串拼接）
+      renderFilteredList(listData);
+      
+      optimizedLog('✅ 使用了批量渲染、事件委托、防抖搜索');
+    });
+
+    // 事件委托处理列表项点击
+    $('#optimizedList').on('click', 'li', function(){
+      optimizedLog(`点击了: ${$(this).text()}`);
+    });
+
+    // 搜索输入防抖
+    $('#listSearch').on('input', function(){
+      const keyword = $(this).val();
+      if(!keyword){
+        renderFilteredList(listData);
+        return;
+      }
+      debouncedSearch(keyword);
+    });
+
+    $('#btnClearList').on('click', function(){
+      $('#optimizedList').empty();
+      listData = [];
+      $optimizedOut.text('');
+      $('#listSearch').val('');
+    });
+
+    // ========== .detach() 详解 ==========
+    const $detachOut = $('#detachOut');
+    function detachLog(msg) { $detachOut.text($detachOut.text() + msg + '\n'); }
+    $('#btnDetachRemove').on('click', function(){
+      $detachOut.text('');
+      const $items = $('.detach-item');
+      
+      // remove() 会移除数据和事件
+      $items.first().data('test', 'remove-test').on('click.test', function(){ detachLog('click 事件'); });
+      $items.first().remove();
+      detachLog('remove() 后：数据和事件丢失');
+      
+      // detach() 保留数据和事件
+      $items.eq(1).data('test', 'detach-test').on('click.test', function(){ detachLog('click 事件保留'); });
+      const $detached = $items.eq(1).detach();
+      detachLog('detach() 后：数据和事件保留');
+      detachLog('数据: ' + $detached.data('test'));
+      $('#detachDemo').append($detached);
+      detachLog('重新插入后，事件仍可用');
+    });
+    $('#btnDetachBatch').on('click', function(){
+      $detachOut.text('');
+      const $container = $('#detachDemo');
+      const $items = $container.children('.detach-item');
+      
+      // detach() 批量操作
+      const $detached = $items.detach();
+      detachLog(`detach() 移除了 ${$detached.length} 个元素`);
+      
+      // 批量修改
+      $detached.each(function(i){
+        $(this).text(`项目 ${i + 1} (已修改)`).css('background', '#dbeafe');
+      });
+      
+      // 重新插入
+      $container.append($detached);
+      detachLog('批量操作完成，重新插入');
+    });
+    $('#btnDetachCompare').on('click', function(){
+      $detachOut.text('');
+      const N = 100;
+      
+      // 方法1: remove() + 重新创建
+      const start1 = performance.now();
+      const $container1 = $('<div>');
+      for(let i=0; i<N; i++){
+        const $item = $('<div>').text(`项 ${i}`);
+        $container1.append($item);
+        $item.remove();
+        $container1.append($('<div>').text(`项 ${i} 新`));
+      }
+      const time1 = performance.now() - start1;
+      
+      // 方法2: detach() + 修改 + 插入
+      const start2 = performance.now();
+      const $container2 = $('<div>');
+      for(let i=0; i<N; i++){
+        const $item = $('<div>').text(`项 ${i}`);
+        $container2.append($item);
+        const $detached = $item.detach();
+        $detached.text(`项 ${i} 新`);
+        $container2.append($detached);
+      }
+      const time2 = performance.now() - start2;
+      
+      detachLog(`性能对比 (${N} 次操作):`);
+      detachLog(`remove() + 重新创建: ${time1.toFixed(1)}ms`);
+      detachLog(`detach() + 修改: ${time2.toFixed(1)}ms`);
+      detachLog(`detach() 更高效，保留数据和事件`);
+    });
+
+    // ========== .end() 详解 ==========
+    const $endOut = $('#endOut');
+    function endLog(msg) { $endOut.text($endOut.text() + msg + '\n'); }
+    $('#btnEndDemo').on('click', function(){
+      $endOut.text('');
+      // 使用 .end() 回溯
+      $('#endDemo')
+        .find('.end-list li')
+          .first()
+          .css('color', 'red')
+        .end() // 回到 .end-list
+        .css('border', '1px solid blue')
+        .end() // 回到 #endDemo
+        .find('.end-para')
+          .first()
+          .css('color', 'green');
+      endLog('使用 .end() 回溯选择器链');
+      endLog('✅ 避免重复选择，代码更简洁');
+    });
+    $('#btnEndCompare').on('click', function(){
+      $endOut.text('');
+      // 不使用 .end()，需要重复选择
+      $('#endDemo .end-list li').first().css('color', 'red');
+      $('#endDemo .end-list').css('border', '1px solid blue');
+      $('#endDemo .end-para').first().css('color', 'green');
+      endLog('不使用 .end()，重复选择');
+      endLog('❌ 多次查找 DOM，性能较差');
+    });
+
+    // ========== 事件清理详解 ==========
+    const $offOut = $('#offOut');
+    function offLog(msg) { $offOut.text($offOut.text() + msg + '\n'); }
+    let offClickCount = 0;
+    $('#btnOffBind').on('click', function(){
+      $offOut.text('');
+      // 使用命名空间绑定事件
+      $('#offDemo .btn-off').on('click.app', function(){
+        offClickCount++;
+        offLog(`点击按钮 ${$(this).data('id')} (总计 ${offClickCount} 次)`);
+      });
+      $('#offDemo .btn-off').on('click.other', function(){
+        offLog('其他命名空间事件');
+      });
+      offLog('已绑定事件（命名空间: .app, .other）');
+      offLog('点击按钮测试');
+    });
+    $('#btnOffUnbind').on('click', function(){
+      $offOut.text('');
+      $('#offDemo .btn-off').off();
+      offClickCount = 0;
+      offLog('已解绑所有事件');
+    });
+    $('#btnOffNamespace').on('click', function(){
+      $offOut.text('');
+      $('#offDemo .btn-off').off('.app');
+      offLog('已解绑 .app 命名空间的事件');
+      offLog('其他命名空间事件仍保留');
+    });
+
+    // ========== 动画停止详解 ==========
+    const $stopOut = $('#stopOut');
+    function stopLog(msg) { $stopOut.text($stopOut.text() + msg + '\n'); }
+    let animationCount = 0;
+    $('#btnStopBasic').on('click', function(){
+      $stopOut.text('');
+      animationCount = 0;
+      const $el = $('#stopDemo');
+      $el.css('left', '0px').text('队列演示');
+      
+      // 连续触发动画，会累积
+      for(let i=0; i<5; i++){
+        setTimeout(function(){
+          animationCount++;
+          const queueLen = ($._data($el[0], 'fxqueue') || []).length;
+          stopLog(`动画 #${animationCount} 入队（当前队列长度约 ${queueLen}）`);
+          $el
+            .animate({left: '200px'}, 500)
+            .animate({left: '0px'}, 300, function(){
+              stopLog(`动画 #${animationCount} 完成（队列依旧继续执行）`);
+              $el.text(`完成 #${animationCount}`);
+            });
+        }, i * 120); // 入队间隔小，突出堆积
+      }
+      stopLog('连续触发 5 次动画，会依次排队执行');
+      stopLog('❌ 队列越长，等待越久（明显卡顿）');
+    });
+    $('#btnStopFix').on('click', function(){
+      $stopOut.text('');
+      const $el = $('#stopDemo');
+      $el.css('left', '0px');
+      $el.stop(true, true); // 清空队列并跳转到结束
+      
+      animationCount = 0;
+      for(let i=0; i<5; i++){
+        setTimeout(function(){
+          $el.stop(true, true); // 每次触发前先停止
+          animationCount++;
+          $el.animate({left: '200px'}, 1000, function(){
+            stopLog(`动画 ${animationCount} 完成（已修复）`);
+          });
+        }, i * 100);
+      }
+      stopLog('使用 .stop(true, true) 清空队列');
+      stopLog('✅ 只执行最后一次动画');
+    });
+    $('#btnFinish').on('click', function(){
+      $stopOut.text('');
+      const $el = $('#stopDemo');
+      $el.css('left', '0px');
+      
+      // 先触发动画
+      $el.animate({left: '200px'}, 2000);
+      
+      setTimeout(function(){
+        $el.finish(); // 立即完成所有动画
+        stopLog('使用 .finish() 立即完成所有动画');
+        stopLog('✅ 跳转到最终状态');
+      }, 500);
+    });
+
+    // ========== 工具方法详解 ==========
+    const $utilOut = $('#utilOut');
+    function utilLog(msg) { $utilOut.text($utilOut.text() + msg + '\n'); }
+    const testArray = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    $('#btnGrep').on('click', function(){
+      $utilOut.text('');
+      const filtered = $.grep(testArray, function(val, index){
+        return val > 5; // 过滤大于 5 的元素
+      });
+      const nativeFiltered = testArray.filter(function(val){ return val > 5; });
+      utilLog('$.grep() 过滤数组:');
+      utilLog('原数组: ' + JSON.stringify(testArray));
+      utilLog('过滤结果: ' + JSON.stringify(filtered));
+      utilLog('ES5+ filter 结果: ' + JSON.stringify(nativeFiltered));
+      utilLog('ES3 写法示例: var res = []; for (var i=0;i<testArray.length;i++){ if(testArray[i] > 5) res.push(testArray[i]); }');
+      utilLog('✅ 比原生 filter 更简洁');
+    });
+    $('#btnMap').on('click', function(){
+      $utilOut.text('');
+      const mapped = $.map(testArray, function(val, index){
+        return val * 2; // 每个元素乘以 2
+      });
+      const nativeMapped = testArray.map(function(val){ return val * 2; });
+      utilLog('$.map() 映射数组:');
+      utilLog('原数组: ' + JSON.stringify(testArray));
+      utilLog('映射结果: ' + JSON.stringify(mapped));
+      utilLog('ES5+ map 结果: ' + JSON.stringify(nativeMapped));
+      utilLog('ES3 写法示例: var res = []; for (var i=0;i<testArray.length;i++){ res.push(testArray[i] * 2); }');
+      utilLog('✅ 比原生 map 更简洁');
+    });
+    $('#btnEach').on('click', function(){
+      $utilOut.text('');
+      utilLog('$.each() 遍历数组:');
+      $.each(testArray, function(index, val){
+        utilLog(`索引 ${index}: 值 ${val}`);
+      });
+      utilLog('ES5+ forEach 等价写法: testArray.forEach(function(val, idx){ ... });');
+      utilLog('ES3 写法示例: for (var i=0;i<testArray.length;i++){ /* 使用 testArray[i] */ }');
+      utilLog('✅ 可以遍历数组和对象');
+    });
+    $('#btnNoop').on('click', function(){
+      $utilOut.text('');
+      utilLog('$.noop 空函数:');
+      utilLog('类型: ' + typeof $.noop);
+      utilLog('可以作为默认回调函数，避免创建匿名函数');
+      utilLog('ES5+ 等价写法: var noop = () => {}; // 或 function noop(){}');
+      utilLog('ES3 写法示例: function noop(){} // 需要在每处手动定义');
+      utilLog('示例: $.ajax({ success: $.noop })');
+    });
+
+    // ========== 选择器优化详解 ==========
+    const $selectorOut = $('#selectorOut');
+    function selectorLog(msg) { $selectorOut.text($selectorOut.text() + msg + '\n'); }
+    $('#btnFind').on('click', function(){
+      $selectorOut.text('');
+      const $found = $('#selectorDemo').find('.child-item');
+      selectorLog('.find() 查找所有后代:');
+      selectorLog('找到 ' + $found.length + ' 个元素');
+      $found.each(function(i){
+        selectorLog(`  ${i + 1}. ${$(this).text()}`);
+      });
+      selectorLog('❌ 搜索所有后代，性能较慢');
+    });
+    $('#btnChildren').on('click', function(){
+      $selectorOut.text('');
+      const $children = $('#selectorDemo').children('.child-item');
+      selectorLog('.children() 只查找直接子元素:');
+      selectorLog('找到 ' + $children.length + ' 个元素');
+      $children.each(function(i){
+        selectorLog(`  ${i + 1}. ${$(this).text()}`);
+      });
+      selectorLog('✅ 只搜索直接子元素，性能更快');
+    });
+    $('#btnSlice').on('click', function(){
+      $selectorOut.text('');
+      const $items = $('#selectorDemo').find('.child-item');
+      const $limited = $items.slice(0, 2);
+      selectorLog('.slice(0, 2) 限制处理数量:');
+      selectorLog('总共 ' + $items.length + ' 个元素');
+      selectorLog('限制为前 ' + $limited.length + ' 个');
+      $limited.each(function(i){
+        selectorLog(`  ${i + 1}. ${$(this).text()}`);
+      });
+      selectorLog('✅ 只处理需要的元素，提升性能');
+    });
+
+    // ========== $.contains() 和 $.uniqueSort() 详解 ==========
+    const $containsOut = $('#containsOut');
+    function containsLog(msg) { $containsOut.text($containsOut.text() + msg + '\n'); }
+    $('#btnContains').on('click', function(){
+      $containsOut.text('');
+      const parent = document.getElementById('parent');
+      const child = document.getElementById('child');
+      const unrelated = document.createElement('div');
+      
+      const contains1 = $.contains(parent, child);
+      const contains2 = $.contains(parent, unrelated);
+      
+      containsLog('$.contains(parent, child) 检查 DOM 包含关系:');
+      containsLog('parent 包含 child: ' + contains1);
+      containsLog('parent 包含 unrelated: ' + contains2);
+      containsLog('✅ 用于检查元素是否为另一个元素的后代');
+    });
+    $('#btnUnique').on('click', function(){
+      $containsOut.text('');
+      // 从文档中取出三个实际存在的节点
+      const sourceNodes = $('#uniqueSource .unique-item').toArray();
+      // 构造包含重复引用的数组（Alpha、Beta 各重复一次）
+      const nodesWithDupes = [...sourceNodes, sourceNodes[0], sourceNodes[1]];
+
+      containsLog('原数组长度: ' + nodesWithDupes.length);
+      containsLog('原数组顺序: ' + nodesWithDupes.map(n => n.dataset.name).join(', '));
+
+      // $.uniqueSort 原地去重并按文档顺序排序
+      $.uniqueSort(nodesWithDupes);
+
+      containsLog('去重后长度: ' + nodesWithDupes.length);
+      containsLog('去重后顺序: ' + nodesWithDupes.map(n => n.dataset.name).join(', '));
+      containsLog('✅ 同一 DOM 节点的重复引用已被移除，只保留 Alpha/Beta/Gamma 各一份');
+    });
+  </script>
+</body>
+</html>
+
+

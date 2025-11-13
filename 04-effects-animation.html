@@ -1,0 +1,1038 @@
+<!--
+教案（40 分钟）：04 效果与动画
+
+【目标】
+- 会用基础效果：show/hide、fade/slide；理解 display/visibility 差异
+- 掌握 animate/队列/stop 的用法与风险；知道何时改用 CSS 过渡/transform
+- 能定位“动画导致卡顿”的常见原因（布局/重绘），给出替代方案
+
+【课前准备（2 分）】
+- 打开本文件；DevTools Performance 面板待命
+
+【0–5 分｜基础效果】
+- .show()/.hide()（操作 display）; .fadeIn/Out/Toggle; .slideUp/Down/Toggle
+- 演示四个按钮，观察盒子的显隐与过渡
+
+【5–15 分｜animate 与属性】
+- .animate(props, duration, easing, complete)
+- 可动画属性：数值型（left/top/width/opacity 等）；颜色需插件
+- 队列：连续 .animate 会入队；.stop(clearQueue, jumpToEnd)
+- 实操：点击“移动”生成三段动画；点击“stop”查看效果
+
+【15–25 分｜性能注意】
+- 动画布局属性（left/width）→ 触发布局/重绘；CSS 过渡只动 transform/opacity 走合成更流畅
+- 建议：位移动画用 transform；颜色/透明度用 opacity；复杂场景用 CSS/WAAPI
+- 演示：记录一次 Performance，对比 animate(left) 与 CSS transform（讲解思路）
+
+【25–32 分｜时序与交互】
+- 回调与完成态：complete；或用 .promise().done()
+- 与事件/交互配合：动画中禁用按钮；动画结束再恢复
+- 练习：动画完成后把文本改成 DONE
+
+【32–37 分｜易错点】
+- 累积队列造成“越点越慢”→ 使用 .stop(true,false)
+- 隐藏元素再动画：先 .show() 再动画；或 .fadeIn 代替
+- 百分比/auto 无法动画：先读计算值再过渡到目标
+
+【37–40 分｜练习与复盘】
+- 练习 A：让盒子来回移动两轮（入队两次）
+- 练习 B：把位移动画改为 CSS 过渡（只讲思路）
+- 复盘：基础效果 → animate → 队列/stop → 性能与替代
+
+【讲师脚本】
+- 06:00 展示 fade/slide 的差异
+- 12:00 讲清 stop 两个参数；示例 clearQueue 与 jumpToEnd
+- 18:00 解释 transform/opacity 的“仅合成”优势
+- 34:00 提醒 promise/done 用于多个动画完成后的处理
+-->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>04 效果与动画</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; padding: 24px; }
+    .panel { border: 1px solid #d0d7de; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+    .box { width: 80px; height: 40px; border-radius: 8px; background: #4e79a7; color:#fff; display:flex; align-items:center; justify-content:center; font-size:12px; }
+    .stage { position: relative; height: 60px; border: 1px dashed #d0d7de; overflow: hidden; }
+    .muted { color: #6e7781; font-size: 14px; }
+    pre { background:#0b1020; color:#d0d7de; padding:10px; border-radius:8px; overflow:auto; max-height:200px; font-size:13px; }
+    table.tbl { width: 100%; border-collapse: collapse; margin-top: 8px; }
+    .tbl th, .tbl td { border: 1px solid #e5e7eb; padding: 6px; font-size: 14px; }
+    .tbl th { background: #f8fafc; text-align: left; }
+    .anim-box { width: 60px; height: 60px; background: #f59e0b; border-radius: 8px; }
+    .css-anim-box { width: 60px; height: 60px; background: #10b981; border-radius: 8px; transition: transform 0.4s ease; }
+    .css-anim-box.moved { transform: translateX(200px); }
+  </style>
+</head>
+<body>
+  <h1>04 效果与动画</h1>
+
+  <div class="panel">
+    <p class="muted">本章要点速查</p>
+    <ul class="muted">
+      <li>基础效果：<code>.show()/.hide()/.toggle()</code>（操作 display）；<code>.fadeIn()/.fadeOut()/.fadeToggle()</code>（透明度）；<code>.slideUp()/.slideDown()/.slideToggle()</code>（高度）。</li>
+      <li>动画：<code>.animate(props, duration, easing, complete)</code>；连续调用会入队；<code>.stop(clearQueue, jumpToEnd)</code> 停止动画。</li>
+      <li>队列：jQuery 为每个元素维护一个动画队列，连续动画会依次执行；使用 <code>.stop(true)</code> 清空队列。</li>
+      <li>性能：动画布局属性（left/width）会触发布局/重绘；优先使用 <code>transform</code> 和 <code>opacity</code>（仅合成）。</li>
+      <li>回调：<code>complete</code> 参数或 <code>.promise().done()</code> 处理动画完成后的操作。</li>
+    </ul>
+    <table class="tbl">
+      <thead>
+        <tr><th>类别</th><th>API</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td rowspan="3">显示/隐藏</td><td>.show([duration], [easing], [complete])</td><td>显示（操作 display）</td></tr>
+        <tr><td>.hide([duration], [easing], [complete])</td><td>隐藏（操作 display）</td></tr>
+        <tr><td>.toggle([duration], [easing], [complete])</td><td>切换显示/隐藏</td></tr>
+        <tr><td rowspan="3">淡入淡出</td><td>.fadeIn([duration], [easing], [complete])</td><td>淡入（opacity 0→1）</td></tr>
+        <tr><td>.fadeOut([duration], [easing], [complete])</td><td>淡出（opacity 1→0）</td></tr>
+        <tr><td>.fadeToggle([duration], [easing], [complete])</td><td>切换淡入/淡出</td></tr>
+        <tr><td rowspan="4">淡入淡出扩展</td><td>.fadeTo(duration, opacity, [easing], [complete])</td><td>淡入到指定透明度</td></tr>
+        <tr><td>.fadeIn(0)</td><td>立即显示（无动画）</td></tr>
+        <tr><td>.fadeOut(0)</td><td>立即隐藏（无动画）</td></tr>
+        <tr><td>.fadeOut().fadeIn()</td><td>闪烁效果</td></tr>
+        <tr><td rowspan="3">滑动</td><td>.slideUp([duration], [easing], [complete])</td><td>向上收起（高度→0）</td></tr>
+        <tr><td>.slideDown([duration], [easing], [complete])</td><td>向下展开（高度从0→auto）</td></tr>
+        <tr><td>.slideToggle([duration], [easing], [complete])</td><td>切换收起/展开</td></tr>
+        <tr><td rowspan="4">自定义动画</td><td>.animate(props, [duration], [easing], [complete])</td><td>自定义动画</td></tr>
+        <tr><td>.animate(props, options)</td><td>对象形式配置（queue, step, progress）</td></tr>
+        <tr><td>.stop([clearQueue], [jumpToEnd])</td><td>停止动画（clearQueue清队列，jumpToEnd跳到终点）</td></tr>
+        <tr><td>.finish()</td><td>停止并跳到所有队列终点</td></tr>
+        <tr><td rowspan="3">队列控制</td><td>.queue([queueName], [newQueue])</td><td>获取/设置队列</td></tr>
+        <tr><td>.dequeue([queueName])</td><td>执行队列下一项</td></tr>
+        <tr><td>.clearQueue([queueName])</td><td>清空队列（不停止当前动画）</td></tr>
+        <tr><td rowspan="5">回调/Promise</td><td>complete 参数</td><td>动画完成回调</td></tr>
+        <tr><td>.promise().done(fn)</td><td>所有动画完成（Promise）</td></tr>
+        <tr><td>.promise().then(fn)</td><td>Promise 链式调用</td></tr>
+        <tr><td>.promise().always(fn)</td><td>无论成功失败都执行</td></tr>
+        <tr><td>$.when(...).done()</td><td>等待多个动画完成</td></tr>
+        <tr><td rowspan="3">延迟</td><td>.delay(duration, [queueName])</td><td>延迟执行队列下一项</td></tr>
+        <tr><td>.delay(200).animate(...)</td><td>延迟后执行动画</td></tr>
+        <tr><td>.delay(200, 'custom')</td><td>延迟自定义队列</td></tr>
+        <tr><td rowspan="4">动画选项</td><td>queue: true/false</td><td>是否加入队列</td></tr>
+        <tr><td>start 回调</td><td>动画开始时触发</td></tr>
+        <tr><td>always 回调</td><td>动画完成或停止时触发</td></tr>
+        <tr><td>fail 回调</td><td>动画失败时触发</td></tr>
+        <tr><td rowspan="3">全局设置</td><td>jQuery.fx.off</td><td>禁用所有动画</td></tr>
+        <tr><td>jQuery.fx.interval</td><td>动画帧间隔（ms）</td></tr>
+        <tr><td>jQuery.fx.speeds</td><td>自定义速度名称</td></tr>
+        <tr><td rowspan="2">动画状态</td><td>:animated 选择器</td><td>选择正在动画的元素</td></tr>
+        <tr><td>.is(':animated')</td><td>判断是否在动画中</td></tr>
+        <tr><td>可动画属性</td><td>数值型属性</td><td>left/top/width/height/margin/padding/opacity/fontSize/borderWidth 等</td></tr>
+        <tr><td rowspan="2">不可动画</td><td>百分比/auto</td><td>需先读计算值：parseInt($el.css('width'))</td></tr>
+        <tr><td>颜色</td><td>需插件（jquery.color.js）</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="panel">
+    <p>显隐/渐变/滑动</p>
+    <p>
+      <button id="show">show</button>
+      <button id="hide">hide</button>
+      <button id="fade">fadeToggle</button>
+      <button id="slide">slideToggle</button>
+    </p>
+    <div id="p" class="box">BOX</div>
+  </div>
+
+  <div class="panel">
+    <p>animate() 与队列控制</p>
+    <p>
+      <button id="go">移动</button>
+      <button id="stop">stop( true, false )</button>
+      <button id="done">队列完成后 .promise().done()</button>
+    </p>
+    <div class="stage">
+      <div id="ball" class="box" style="position:absolute; left:0; top:10px;">GO</div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <p class="muted">显示/隐藏详解：show/hide/toggle、duration、easing、complete 参数。</p>
+    <div class="box" id="showHideDemo" style="margin:8px 0;">SHOW/HIDE</div>
+    <p>
+      <button id="btnShow">show(400)</button>
+      <button id="btnHide">hide(400)</button>
+      <button id="btnToggle">toggle(400)</button>
+      <button id="btnShowFast">show('fast')</button>
+      <button id="btnHideSlow">hide('slow')</button>
+      <button id="btnShowCallback">show(400, callback)</button>
+    </p>
+    <pre id="showHideOut"></pre>
+  </div>
+
+  <div class="panel">
+    <p class="muted">淡入淡出详解：fadeIn/fadeOut/fadeToggle/fadeTo、透明度控制。</p>
+    <div class="box" id="fadeDemo" style="margin:8px 0;">FADE</div>
+    <p>
+      <button id="btnFadeIn">fadeIn(400)</button>
+      <button id="btnFadeOut">fadeOut(400)</button>
+      <button id="btnFadeToggle">fadeToggle(400)</button>
+      <button id="btnFadeTo">fadeTo(400, 0.5)</button>
+      <button id="btnFadeBlink">闪烁 (fadeOut().fadeIn())</button>
+    </p>
+    <pre id="fadeOut"></pre>
+  </div>
+
+  <div class="panel">
+    <p class="muted">滑动详解：slideUp/slideDown/slideToggle、高度动画。</p>
+    <div class="box" id="slideDemo" style="margin:8px 0;">SLIDE</div>
+    <p>
+      <button id="btnSlideUp">slideUp(400)</button>
+      <button id="btnSlideDown">slideDown(400)</button>
+      <button id="btnSlideToggle">slideToggle(400)</button>
+      <button id="btnSlideChain">链式滑动</button>
+    </p>
+    <pre id="slideOut"></pre>
+  </div>
+
+  <div class="panel">
+    <p class="muted">animate 详解：属性、duration、easing、complete；可动画属性列表。</p>
+    <div class="stage" style="height:100px;">
+      <div id="animDemo" class="anim-box" style="position:absolute; left:0; top:20px;"></div>
+    </div>
+    <p>
+      <button id="btnAnimBasic">基础动画 (left, width)</button>
+      <button id="btnAnimProps">多属性 (left, top, opacity)</button>
+      <button id="btnAnimRelative">相对值 (+=100)</button>
+      <button id="btnAnimEasing">缓动函数 (swing/linear)</button>
+      <button id="btnAnimOptions">对象配置 (options)</button>
+    </p>
+    <pre id="animOut"></pre>
+  </div>
+
+  <div class="panel">
+    <p class="muted">动画队列详解：连续动画入队、队列执行顺序、队列控制。</p>
+    <div class="stage">
+      <div id="queueDemo" class="box" style="position:absolute; left:0; top:10px;">QUEUE</div>
+    </div>
+    <p>
+      <button id="btnQueueChain">链式动画（自动入队）</button>
+      <button id="btnQueueMulti">多次点击（累积队列）</button>
+      <button id="btnQueueStop">stop(true, false)</button>
+      <button id="btnQueueFinish">finish()</button>
+      <button id="btnQueueView">查看队列</button>
+    </p>
+    <pre id="queueOut"></pre>
+  </div>
+
+  <div class="panel">
+    <p class="muted">stop 详解：stop(clearQueue, jumpToEnd) 两个参数的含义。</p>
+    <div class="stage">
+      <div id="stopDemo" class="box" style="position:absolute; left:0; top:10px;">STOP</div>
+    </div>
+    <p>
+      <button id="btnStopDemo">开始动画</button>
+      <button id="btnStop00">stop(false, false) 暂停当前</button>
+      <button id="btnStop10">stop(true, false) 清队列+暂停</button>
+      <button id="btnStop01">stop(false, true) 跳到终点+继续</button>
+      <button id="btnStop11">stop(true, true) 清队列+跳到终点</button>
+    </p>
+    <pre id="stopOut"></pre>
+  </div>
+
+  <div class="panel">
+    <p class="muted">回调与 Promise：complete 参数、promise().done()、promise().then()。</p>
+    <div class="stage">
+      <div id="callbackDemo" class="box" style="position:absolute; left:0; top:10px;">CALLBACK</div>
+    </div>
+    <p>
+      <button id="btnCallback">complete 回调</button>
+      <button id="btnPromiseDone">promise().done()</button>
+      <button id="btnPromiseThen">promise().then()</button>
+      <button id="btnMultiPromise">多个动画 Promise</button>
+    </p>
+    <pre id="callbackOut"></pre>
+  </div>
+
+  <div class="panel">
+    <p class="muted">性能对比：jQuery animate(left) vs CSS transition(transform)。</p>
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:16px;">
+      <div>
+        <p class="muted">jQuery animate (left) - 触发布局</p>
+        <div class="stage">
+          <div id="perfJq" class="anim-box" style="position:absolute; left:0; top:20px;"></div>
+        </div>
+        <button id="btnPerfJq">animate({left: 200px})</button>
+        <p class="muted" style="font-size:12px;">触发：Layout + Paint + Composite</p>
+      </div>
+      <div>
+        <p class="muted">CSS transition (transform) - 仅合成</p>
+        <div class="stage">
+          <div id="perfCss" class="css-anim-box" style="position:absolute; left:0; top:20px;"></div>
+        </div>
+        <button id="btnPerfCss">toggle class (transform)</button>
+        <p class="muted" style="font-size:12px;">触发：Composite only（更流畅）</p>
+      </div>
+    </div>
+    <pre id="perfOut"></pre>
+  </div>
+
+  <div class="panel">
+    <p class="muted">易错点：隐藏元素动画、百分比/auto 处理、累积队列问题。</p>
+    <div class="stage" style="height:120px;">
+      <div id="errorDemo1" class="box" style="position:absolute; left:0; top:10px; display:none;">隐藏元素</div>
+      <div id="errorDemo2" class="box" style="position:absolute; left:0; top:60px; width:auto; padding:0 20px;">AUTO</div>
+    </div>
+    <p>
+      <button id="btnErrorHidden">隐藏元素直接动画（错误）</button>
+      <button id="btnErrorHiddenFix">先 show 再动画（正确）</button>
+      <button id="btnErrorAuto">百分比/auto 动画（错误）</button>
+      <button id="btnErrorAutoFix">读取计算值再动画（正确）</button>
+      <button id="btnErrorQueue">累积队列问题（快速点击）</button>
+      <button id="btnErrorQueueFix">使用 stop(true) 修复</button>
+    </p>
+    <pre id="errorOut"></pre>
+  </div>
+
+  <div class="panel">
+    <p class="muted">高级用法：step 回调、progress、自定义队列、queue/dequeue。</p>
+    <div class="stage">
+      <div id="advancedDemo" class="box" style="position:absolute; left:0; top:10px;">ADVANCED</div>
+    </div>
+    <p>
+      <button id="btnStep">step 回调（每帧执行）</button>
+      <button id="btnProgress">progress 回调（进度0-1）</button>
+      <button id="btnCustomQueue">自定义队列</button>
+      <button id="btnDequeue">dequeue 手动执行</button>
+    </p>
+    <pre id="advancedOut"></pre>
+  </div>
+
+  <div class="panel">
+    <p class="muted">链式动画实战：复杂动画序列、动画与事件交互。</p>
+    <div class="stage" style="height:100px;">
+      <div id="chainDemo" class="box" style="position:absolute; left:0; top:30px;">CHAIN</div>
+    </div>
+    <p>
+      <button id="btnChainComplex">复杂链式动画</button>
+      <button id="btnChainDisable">动画中禁用按钮</button>
+      <button id="btnChainReset">重置</button>
+    </p>
+    <pre id="chainOut"></pre>
+  </div>
+
+  <div class="panel">
+    <p class="muted">delay() 延迟详解：延迟队列执行、链式延迟、自定义队列延迟。</p>
+    <div class="stage">
+      <div id="delayDemo" class="box" style="position:absolute; left:0; top:10px;">DELAY</div>
+    </div>
+    <p>
+      <button id="btnDelayBasic">delay(500) 延迟动画</button>
+      <button id="btnDelayChain">链式延迟</button>
+      <button id="btnDelayCustom">延迟自定义队列</button>
+    </p>
+    <pre id="delayOut"></pre>
+  </div>
+
+  <div class="panel">
+    <p class="muted">动画选项扩展：queue、start、always、fail 回调。</p>
+    <div class="stage">
+      <div id="optionsDemo" class="box" style="position:absolute; left:0; top:10px;">OPTIONS</div>
+    </div>
+    <p>
+      <button id="btnQueueFalse">queue: false（不排队）</button>
+      <button id="btnStartCallback">start 回调</button>
+      <button id="btnAlwaysCallback">always 回调</button>
+      <button id="btnFailCallback">fail 回调</button>
+    </p>
+    <pre id="optionsOut"></pre>
+  </div>
+
+  <div class="panel">
+    <p class="muted">全局动画设置：jQuery.fx.off、jQuery.fx.interval、jQuery.fx.speeds。</p>
+    <div class="stage">
+      <div id="fxDemo" class="box" style="position:absolute; left:0; top:10px;">FX</div>
+    </div>
+    <p>
+      <button id="btnFxOff">jQuery.fx.off = true（禁用动画）</button>
+      <button id="btnFxOn">jQuery.fx.off = false（启用动画）</button>
+      <button id="btnFxInterval">设置 jQuery.fx.interval</button>
+      <button id="btnFxSpeeds">自定义 jQuery.fx.speeds</button>
+      <button id="btnFxTest">测试动画</button>
+    </p>
+    <pre id="fxOut"></pre>
+  </div>
+
+  <div class="panel">
+    <p class="muted">动画状态检查：:animated 选择器、.is(':animated') 判断。</p>
+    <div class="stage" style="height:80px;">
+      <div id="animated1" class="box" style="position:absolute; left:0; top:10px;">BOX1</div>
+      <div id="animated2" class="box" style="position:absolute; left:0; top:50px;">BOX2</div>
+    </div>
+    <p>
+      <button id="btnAnimateBoth">让两个元素都动画</button>
+      <button id="btnCheckAnimated">检查 :animated</button>
+      <button id="btnIsAnimated">.is(':animated')</button>
+    </p>
+    <pre id="animatedOut"></pre>
+  </div>
+
+  <div class="panel">
+    <p class="muted">Promise 扩展：.promise().always()、$.when() 处理多个 Promise。</p>
+    <div class="stage" style="height:80px;">
+      <div id="promise1" class="box" style="position:absolute; left:0; top:10px;">P1</div>
+      <div id="promise2" class="box" style="position:absolute; left:0; top:50px;">P2</div>
+    </div>
+    <p>
+      <button id="btnPromiseAlways">promise().always()</button>
+      <button id="btnWhenDone">$.when().done() 多个动画</button>
+      <button id="btnWhenFail">$.when().fail() 处理失败</button>
+    </p>
+    <pre id="promiseOut"></pre>
+  </div>
+
+  <div class="panel">
+    <p class="muted">队列操作扩展：queue() 读取/设置、clearQueue() 清空、队列函数。</p>
+    <div class="stage">
+      <div id="queueExtendDemo" class="box" style="position:absolute; left:0; top:10px;">QUEUE</div>
+    </div>
+    <p>
+      <button id="btnQueueRead">读取队列</button>
+      <button id="btnQueueSet">设置队列</button>
+      <button id="btnQueueClear">clearQueue() 清空</button>
+      <button id="btnQueueFunction">队列中的函数</button>
+    </p>
+    <pre id="queueExtendOut"></pre>
+  </div>
+
+  <div class="panel">
+    <p class="muted">可动画属性扩展：更多数值属性、相对值、字符串值。</p>
+    <div class="stage" style="height:100px;">
+      <div id="propsDemo" class="box" style="position:absolute; left:0; top:30px; font-size:12px;">PROPS</div>
+    </div>
+    <p>
+      <button id="btnPropsMargin">margin/padding 动画</button>
+      <button id="btnPropsFontSize">fontSize 动画</button>
+      <button id="btnPropsBorder">borderWidth 动画</button>
+      <button id="btnPropsRelative">相对值 += -=</button>
+      <button id="btnPropsString">字符串值 'show'/'hide'/'toggle'</button>
+    </p>
+    <pre id="propsOut"></pre>
+  </div>
+
+  <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+  <script>
+    // 显隐/渐变/滑动
+    $('#show').on('click', function(){ $('#p').show(); });
+    $('#hide').on('click', function(){ $('#p').hide(); });
+    $('#fade').on('click', function(){ $('#p').fadeToggle(200); });
+    $('#slide').on('click', function(){ $('#p').slideToggle(200); });
+
+    // animate 与队列：谨慎动画几何（会触发布局），实际开发优先 CSS 过渡/transform
+    $('#go').on('click', function(){
+      const $b = $('#ball');
+      $b.stop(true, false)
+        .animate({ left: '260px' }, 400)
+        .animate({ top: '10px', width: '120px' }, 200)
+        .animate({ left: '0px', width: '80px' }, 400);
+    });
+    $('#stop').on('click', function(){ $('#ball').stop(true, false); });
+
+    // 动画完成后处理：.promise().done()
+    $('#done').on('click', function(){
+      const $b = $('#ball').stop(true, false)
+        .animate({ left: '200px' }, 200)
+        .animate({ left: '0px' }, 200);
+      $b.promise().done(function(){ $('#p').text('DONE').fadeIn(120); });
+    });
+
+    // ========== 显示/隐藏详解 ==========
+    const $showHideOut = $('#showHideOut');
+    function showHideLog(msg) { $showHideOut.text($showHideOut.text() + msg + '\n'); }
+    $('#btnShow').on('click', function(){
+      $('#showHideDemo').show(400);
+      showHideLog('show(400) - 显示，400ms 动画');
+    });
+    $('#btnHide').on('click', function(){
+      $('#showHideDemo').hide(400);
+      showHideLog('hide(400) - 隐藏，400ms 动画');
+    });
+    $('#btnToggle').on('click', function(){
+      $('#showHideDemo').toggle(400);
+      showHideLog('toggle(400) - 切换显示/隐藏');
+    });
+    $('#btnShowFast').on('click', function(){
+      $('#showHideDemo').show('fast'); // 'fast' = 200ms
+      showHideLog("show('fast') - 200ms");
+    });
+    $('#btnHideSlow').on('click', function(){
+      $('#showHideDemo').hide('slow'); // 'slow' = 600ms
+      showHideLog("hide('slow') - 600ms");
+    });
+    $('#btnShowCallback').on('click', function(){
+      $('#showHideDemo').show(400, 'swing', function(){
+        showHideLog('show 完成回调执行');
+      });
+      showHideLog('show(400, easing, callback)');
+    });
+
+    // ========== 淡入淡出详解 ==========
+    const $fadeOut = $('#fadeOut');
+    function fadeLog(msg) { $fadeOut.text($fadeOut.text() + msg + '\n'); }
+    $('#btnFadeIn').on('click', function(){
+      $('#fadeDemo').fadeIn(400);
+      fadeLog('fadeIn(400) - opacity 0→1');
+    });
+    $('#btnFadeOut').on('click', function(){
+      $('#fadeDemo').fadeOut(400);
+      fadeLog('fadeOut(400) - opacity 1→0');
+    });
+    $('#btnFadeToggle').on('click', function(){
+      $('#fadeDemo').fadeToggle(400);
+      fadeLog('fadeToggle(400) - 切换淡入/淡出');
+    });
+    $('#btnFadeTo').on('click', function(){
+      $('#fadeDemo').fadeTo(400, 0.5);
+      fadeLog('fadeTo(400, 0.5) - 淡入到 50% 透明度');
+    });
+    $('#btnFadeBlink').on('click', function(){
+      fadeLog('闪烁效果: fadeOut().fadeIn()');
+      $('#fadeDemo').fadeOut(200).fadeIn(200);
+    });
+
+    // ========== 滑动详解 ==========
+    const $slideOut = $('#slideOut');
+    function slideLog(msg) { $slideOut.text($slideOut.text() + msg + '\n'); }
+    $('#btnSlideUp').on('click', function(){
+      $('#slideDemo').slideUp(400);
+      slideLog('slideUp(400) - 高度→0');
+    });
+    $('#btnSlideDown').on('click', function(){
+      $('#slideDemo').slideDown(400);
+      slideLog('slideDown(400) - 高度从0→auto');
+    });
+    $('#btnSlideToggle').on('click', function(){
+      $('#slideDemo').slideToggle(400);
+      slideLog('slideToggle(400) - 切换收起/展开');
+    });
+    $('#btnSlideChain').on('click', function(){
+      slideLog('链式滑动: slideUp().delay().slideDown()');
+      $('#slideDemo').slideUp(300).delay(200).slideDown(300);
+    });
+
+    // ========== animate 详解 ==========
+    const $animOut = $('#animOut');
+    function animLog(msg) { $animOut.text($animOut.text() + msg + '\n'); }
+    $('#btnAnimBasic').on('click', function(){
+      const $el = $('#animDemo').stop(true, false);
+      $el.css({left: '0px', width: '60px'});
+      $el.animate({ left: '200px', width: '120px' }, 400);
+      animLog('animate({left: 200px, width: 120px}, 400)');
+    });
+    $('#btnAnimProps').on('click', function(){
+      const $el = $('#animDemo').stop(true, false);
+      $el.css({left: '0px', top: '20px', opacity: '1'});
+      $el.animate({ left: '200px', top: '0px', opacity: '0.5' }, 600);
+      animLog('多属性: left, top, opacity');
+    });
+    $('#btnAnimRelative').on('click', function(){
+      const $el = $('#animDemo').stop(true, false);
+      $el.animate({ left: '+=100px' }, 400);
+      animLog('相对值: {left: "+=100px"} (相对于当前位置)');
+    });
+    $('#btnAnimEasing').on('click', function(){
+      const $el = $('#animDemo').stop(true, false);
+      $el.css({left: '0px'});
+      $el.animate({ left: '200px' }, { duration: 600, easing: 'swing' }, function(){
+        animLog('swing 完成（默认，先快后慢）');
+      }).animate({ left: '0px' }, { duration: 600, easing: 'linear' }, function(){
+        animLog('linear 完成（匀速）');
+      });
+      animLog('缓动函数: swing (默认) vs linear (匀速)');
+    });
+    $('#btnAnimOptions').on('click', function(){
+      const $el = $('#animDemo').stop(true, false);
+      $el.css({left: '0px'});
+      $el.animate({ left: '200px' }, {
+        duration: 600,
+        easing: 'swing',
+        complete: function(){ animLog('complete 回调'); },
+        step: function(now, fx){ if(fx.prop === 'left') animLog(`step: left=${now.toFixed(0)}`); },
+        progress: function(anim, progress, remainingMs){
+          if(progress > 0.99) animLog(`progress: ${(progress*100).toFixed(0)}%`);
+        }
+      });
+      animLog('对象配置: duration, easing, complete, step, progress');
+    });
+
+    // ========== 动画队列详解 ==========
+    const $queueOut = $('#queueOut');
+    function queueLog(msg) { $queueOut.text($queueOut.text() + msg + '\n'); }
+    $('#btnQueueChain').on('click', function(){
+      const $el = $('#queueDemo').stop(true, false);
+      $el.css({left: '0px'});
+      $el.animate({left: '200px'}, 400)
+        .animate({left: '100px'}, 400)
+        .animate({left: '0px'}, 400);
+      queueLog('链式动画自动入队，依次执行');
+    });
+    let queueClickCount = 0;
+    $('#btnQueueMulti').on('click', function(){
+      queueClickCount++;
+      const $el = $('#queueDemo');
+      $el.animate({left: '200px'}, 400)
+        .animate({left: '0px'}, 400);
+      queueLog(`第 ${queueClickCount} 次点击（队列累积，越点越慢）`);
+    });
+    $('#btnQueueStop').on('click', function(){
+      $('#queueDemo').stop(true, false);
+      queueLog('stop(true, false) - 清空队列并停止当前动画');
+      queueClickCount = 0;
+    });
+    $('#btnQueueFinish').on('click', function(){
+      $('#queueDemo').finish();
+      queueLog('finish() - 跳到所有队列的终点');
+    });
+    $('#btnQueueView').on('click', function(){
+      const queue = $('#queueDemo').queue();
+      queueLog(`当前队列长度: ${queue.length}`);
+      queueLog(`队列内容: ${queue.map((_, fn) => fn.name || 'anonymous').join(', ')}`);
+    });
+
+    // ========== stop 详解 ==========
+    const $stopOut = $('#stopOut');
+    function stopLog(msg) { $stopOut.text($stopOut.text() + msg + '\n'); }
+    $('#btnStopDemo').on('click', function(){
+      const $el = $('#stopDemo').stop(true, false).css({left: '0px'});
+      $el.animate({left: '100px'}, 1000)
+        .animate({left: '200px'}, 1000)
+        .animate({left: '0px'}, 1000);
+      stopLog('开始三段动画队列');
+    });
+    $('#btnStop00').on('click', function(){
+      $('#stopDemo').stop(false, false);
+      stopLog('stop(false, false) - 暂停当前，保留队列');
+    });
+    $('#btnStop10').on('click', function(){
+      $('#stopDemo').stop(true, false);
+      stopLog('stop(true, false) - 清队列+暂停当前（常用）');
+    });
+    $('#btnStop01').on('click', function(){
+      $('#stopDemo').stop(false, true);
+      stopLog('stop(false, true) - 跳到当前终点+继续队列');
+    });
+    $('#btnStop11').on('click', function(){
+      $('#stopDemo').stop(true, true);
+      stopLog('stop(true, true) - 清队列+跳到终点');
+    });
+
+    // ========== 回调与 Promise ==========
+    const $callbackOut = $('#callbackOut');
+    function callbackLog(msg) { $callbackOut.text($callbackOut.text() + msg + '\n'); }
+    $('#btnCallback').on('click', function(){
+      const $el = $('#callbackDemo').stop(true, false).css({left: '0px'});
+      $el.animate({left: '200px'}, 400, function(){
+        callbackLog('complete 回调执行');
+      });
+      callbackLog('animate(props, duration, complete)');
+    });
+    $('#btnPromiseDone').on('click', function(){
+      const $el = $('#callbackDemo').stop(true, false).css({left: '0px'});
+      $el.animate({left: '200px'}, 400)
+        .animate({left: '0px'}, 400);
+      $el.promise().done(function(){
+        callbackLog('promise().done() - 所有动画完成');
+      });
+      callbackLog('使用 promise().done() 等待所有动画');
+    });
+    $('#btnPromiseThen').on('click', function(){
+      const $el = $('#callbackDemo').stop(true, false).css({left: '0px'});
+      $el.animate({left: '200px'}, 400);
+      $el.promise().then(function(){
+        callbackLog('promise().then() - 第一个动画完成');
+        return $el.animate({left: '0px'}, 400).promise();
+      }).then(function(){
+        callbackLog('promise().then() - 第二个动画完成（链式）');
+      });
+    });
+    $('#btnMultiPromise').on('click', function(){
+      const $el1 = $('#callbackDemo').stop(true, false).css({left: '0px'});
+      const $el2 = $('#p').stop(true, false);
+      $el1.animate({left: '200px'}, 600);
+      $el2.fadeOut(600);
+      $.when($el1.promise(), $el2.promise()).done(function(){
+        callbackLog('$.when().done() - 多个元素动画都完成');
+      });
+    });
+
+    // ========== 性能对比 ==========
+    const $perfOut = $('#perfOut');
+    function perfLog(msg) { $perfOut.text($perfOut.text() + msg + '\n'); }
+    $('#btnPerfJq').on('click', function(){
+      const $el = $('#perfJq').css({left: '0px'});
+      $el.animate({left: '200px'}, 400);
+      perfLog('jQuery animate(left) - 触发布局计算（Layout）');
+    });
+    $('#btnPerfCss').on('click', function(){
+      const $el = $('#perfCss');
+      $el.toggleClass('moved');
+      perfLog('CSS transition(transform) - 仅合成层（Composite，更流畅）');
+    });
+
+    // ========== 易错点 ==========
+    const $errorOut = $('#errorOut');
+    function errorLog(msg) { $errorOut.text($errorOut.text() + msg + '\n'); }
+    $('#btnErrorHidden').on('click', function(){
+      const $el = $('#errorDemo1').css({display: 'none', left: '0px'});
+      $el.animate({left: '200px'}, 400);
+      errorLog('❌ 隐藏元素直接动画 - 动画无效（元素不可见）');
+    });
+    $('#btnErrorHiddenFix').on('click', function(){
+      const $el = $('#errorDemo1').css({left: '0px'});
+      $el.show().animate({left: '200px'}, 400);
+      errorLog('✅ 先 show() 再 animate() - 正确');
+    });
+    $('#btnErrorAuto').on('click', function(){
+      const $el = $('#errorDemo2').css({left: '0px'});
+      try {
+        $el.animate({width: 'auto'}, 400);
+        errorLog('❌ animate({width: "auto"}) - 无法动画 auto');
+      } catch(e) {
+        errorLog('❌ 错误: ' + e.message);
+      }
+    });
+    $('#btnErrorAutoFix').on('click', function(){
+      const $el = $('#errorDemo2').css({left: '0px'});
+      const computedWidth = parseInt($el.css('width')); // 读取计算值
+      $el.animate({width: computedWidth + 100 + 'px'}, 400);
+      errorLog('✅ 先读取计算值再动画: parseInt($el.css("width"))');
+    });
+    let errorQueueCount = 0;
+    $('#btnErrorQueue').on('click', function(){
+      errorQueueCount++;
+      const $el = $('#errorDemo1').css({left: '0px', display: 'block'});
+      $el.animate({left: '200px'}, 1000);
+      errorLog(`❌ 第 ${errorQueueCount} 次点击（累积队列，越点越慢）`);
+    });
+    $('#btnErrorQueueFix').on('click', function(){
+      const $el = $('#errorDemo1').css({left: '0px', display: 'block'});
+      $el.stop(true, false).animate({left: '200px'}, 1000);
+      errorLog('✅ stop(true) 清空队列后再动画');
+    });
+
+    // ========== 高级用法 ==========
+    const $advancedOut = $('#advancedOut');
+    function advancedLog(msg) { $advancedOut.text($advancedOut.text() + msg + '\n'); }
+    $('#btnStep').on('click', function(){
+      const $el = $('#advancedDemo').stop(true, false).css({left: '0px'});
+      $el.animate({left: '200px'}, {
+        duration: 1000,
+        step: function(now, fx){
+          if(fx.prop === 'left' && Math.floor(now) % 50 === 0) {
+            advancedLog(`step: left=${now.toFixed(0)}px (每帧执行)`);
+          }
+        }
+      });
+    });
+    $('#btnProgress').on('click', function(){
+      const $el = $('#advancedDemo').stop(true, false).css({left: '0px'});
+      $el.animate({left: '200px'}, {
+        duration: 1000,
+        progress: function(anim, progress, remainingMs){
+          advancedLog(`progress: ${(progress*100).toFixed(0)}%, 剩余 ${remainingMs.toFixed(0)}ms`);
+        }
+      });
+    });
+    $('#btnCustomQueue').on('click', function(){
+      const $el = $('#advancedDemo').css({left: '0px'});
+      $el.queue('custom', function(next){
+        advancedLog('自定义队列项 1');
+        $(this).animate({left: '100px'}, 400);
+        next();
+      }).queue('custom', function(next){
+        advancedLog('自定义队列项 2');
+        $(this).animate({left: '200px'}, 400);
+        next();
+      }).dequeue('custom');
+      advancedLog('自定义队列 "custom"');
+    });
+    $('#btnDequeue').on('click', function(){
+      const $el = $('#advancedDemo');
+      $el.queue(function(next){
+        advancedLog('手动 dequeue 执行队列');
+        next();
+      });
+      $el.dequeue(); // 手动执行队列
+    });
+
+    // ========== 链式动画实战 ==========
+    const $chainOut = $('#chainOut');
+    function chainLog(msg) { $chainOut.text($chainOut.text() + msg + '\n'); }
+    let chainBtnDisabled = false;
+    $('#btnChainComplex').on('click', function(){
+      if(chainBtnDisabled) { chainLog('动画进行中，按钮已禁用'); return; }
+      const $el = $('#chainDemo').stop(true, false).css({left: '0px', top: '30px', opacity: '1'});
+      chainBtnDisabled = true;
+      $('#btnChainComplex').prop('disabled', true);
+      chainLog('开始复杂动画序列...');
+      $el.animate({left: '200px', top: '10px'}, 400)
+        .animate({opacity: '0.5'}, 200)
+        .animate({left: '0px', top: '50px'}, 400)
+        .animate({opacity: '1'}, 200)
+        .promise().done(function(){
+          chainLog('所有动画完成，按钮恢复');
+          chainBtnDisabled = false;
+          $('#btnChainComplex').prop('disabled', false);
+        });
+    });
+    $('#btnChainDisable').on('click', function(){
+      chainLog('动画中禁用按钮，完成后恢复');
+    });
+    $('#btnChainReset').on('click', function(){
+      $('#chainDemo').stop(true, true).css({left: '0px', top: '30px', opacity: '1'});
+      chainBtnDisabled = false;
+      $('#btnChainComplex').prop('disabled', false);
+      chainLog('重置');
+    });
+
+    // ========== delay() 延迟详解 ==========
+    const $delayOut = $('#delayOut');
+    function delayLog(msg) { $delayOut.text($delayOut.text() + msg + '\n'); }
+    $('#btnDelayBasic').on('click', function(){
+      const $el = $('#delayDemo').stop(true, false).css({left: '0px'});
+      $el.delay(500).animate({left: '200px'}, 400);
+      delayLog('delay(500) - 延迟 500ms 后执行动画');
+    });
+    $('#btnDelayChain').on('click', function(){
+      const $el = $('#delayDemo').stop(true, false).css({left: '0px'});
+      $el.animate({left: '100px'}, 200)
+        .delay(300)
+        .animate({left: '200px'}, 200)
+        .delay(300)
+        .animate({left: '0px'}, 200);
+      delayLog('链式延迟: animate → delay → animate → delay → animate');
+    });
+    $('#btnDelayCustom').on('click', function(){
+      const $el = $('#delayDemo').css({left: '0px'});
+      $el.queue('custom', function(next){
+        delayLog('自定义队列项 1');
+        next();
+      }).delay(500, 'custom').queue('custom', function(next){
+        delayLog('延迟后执行项 2');
+        $(this).animate({left: '200px'}, 400);
+        next();
+      }).dequeue('custom');
+      delayLog('delay(duration, queueName) - 延迟自定义队列');
+    });
+
+    // ========== 动画选项扩展 ==========
+    const $optionsOut = $('#optionsOut');
+    function optionsLog(msg) { $optionsOut.text($optionsOut.text() + msg + '\n'); }
+    $('#btnQueueFalse').on('click', function(){
+      const $el = $('#optionsDemo').stop(true, false).css({left: '0px', top: '10px'});
+      $el.animate({left: '200px'}, 400);
+      $el.animate({top: '50px'}, {duration: 400, queue: false}); // 不排队，立即执行
+      optionsLog('queue: false - 第二个动画不排队，立即执行（并发）');
+    });
+    $('#btnStartCallback').on('click', function(){
+      const $el = $('#optionsDemo').stop(true, false).css({left: '0px'});
+      $el.animate({left: '200px'}, {
+        duration: 600,
+        start: function(){
+          optionsLog('start 回调 - 动画开始时触发');
+        },
+        complete: function(){
+          optionsLog('complete 回调 - 动画完成时触发');
+        }
+      });
+    });
+    $('#btnAlwaysCallback').on('click', function(){
+      const $el = $('#optionsDemo').stop(true, false).css({left: '0px'});
+      $el.animate({left: '200px'}, {
+        duration: 600,
+        always: function(){
+          optionsLog('always 回调 - 动画完成或停止时都触发');
+        }
+      });
+      setTimeout(() => {
+        $el.stop();
+        optionsLog('已停止动画，always 回调仍会触发');
+      }, 300);
+    });
+    $('#btnFailCallback').on('click', function(){
+      const $el = $('#optionsDemo').stop(true, false).css({left: '0px'});
+      // fail 回调通常用于 Promise 链中
+      $el.animate({left: '200px'}, 600);
+      $el.promise().then(function(){
+        optionsLog('动画成功');
+        throw new Error('测试失败');
+      }).fail(function(){
+        optionsLog('fail 回调 - Promise 失败时触发');
+      });
+    });
+
+    // ========== 全局动画设置 ==========
+    const $fxOut = $('#fxOut');
+    function fxLog(msg) { $fxOut.text($fxOut.text() + msg + '\n'); }
+    $('#btnFxOff').on('click', function(){
+      jQuery.fx.off = true;
+      fxLog('jQuery.fx.off = true - 所有动画立即完成（无过渡）');
+      fxLog('注意：禁用动画后，duration 参数会被忽略');
+    });
+    $('#btnFxOn').on('click', function(){
+      jQuery.fx.off = false;
+      fxLog('jQuery.fx.off = false - 恢复正常动画');
+    });
+    $('#btnFxInterval').on('click', function(){
+      const old = jQuery.fx.interval;
+      jQuery.fx.interval = 50; // 默认 13ms，改为 50ms 会更慢
+      fxLog(`jQuery.fx.interval = 50 (原值: ${old}ms)`);
+      fxLog('注意：影响动画帧率，数值越大动画越慢');
+    });
+    $('#btnFxSpeeds').on('click', function(){
+      jQuery.fx.speeds.custom = 800; // 自定义速度名称
+      const $el = $('#fxDemo').stop(true, false).css({left: '0px'});
+      $el.animate({left: '200px'}, 'custom');
+      fxLog("jQuery.fx.speeds.custom = 800");
+      fxLog("可以使用 'custom' 作为 duration 参数");
+    });
+    $('#btnFxTest').on('click', function(){
+      const $el = $('#fxDemo').stop(true, false).css({left: '0px'});
+      $el.animate({left: '200px'}, 400);
+      fxLog('测试当前动画设置');
+      fxLog('fx.off: ' + jQuery.fx.off);
+      fxLog('fx.interval: ' + jQuery.fx.interval + 'ms');
+    });
+
+    // ========== 动画状态检查 ==========
+    const $animatedOut = $('#animatedOut');
+    function animatedLog(msg) { $animatedOut.text($animatedOut.text() + msg + '\n'); }
+    $('#btnAnimateBoth').on('click', function(){
+      $('#animated1').stop(true, false).css({left: '0px'}).animate({left: '200px'}, 1000);
+      $('#animated2').stop(true, false).css({left: '0px'}).animate({left: '200px'}, 1500);
+      animatedLog('两个元素开始动画');
+    });
+    $('#btnCheckAnimated').on('click', function(){
+      const $animated = $('.box:animated');
+      animatedLog(`:animated 选择器找到 ${$animated.length} 个正在动画的元素`);
+      $animated.each(function(i){
+        animatedLog(`  元素 ${i+1}: ${this.id || this.className}`);
+      });
+    });
+    $('#btnIsAnimated').on('click', function(){
+      const is1 = $('#animated1').is(':animated');
+      const is2 = $('#animated2').is(':animated');
+      animatedLog(`#animated1.is(':animated'): ${is1}`);
+      animatedLog(`#animated2.is(':animated'): ${is2}`);
+    });
+
+    // ========== Promise 扩展 ==========
+    const $promiseOut = $('#promiseOut');
+    function promiseLog(msg) { $promiseOut.text($promiseOut.text() + msg + '\n'); }
+    $('#btnPromiseAlways').on('click', function(){
+      const $el = $('#promise1').stop(true, false).css({left: '0px'});
+      $el.animate({left: '200px'}, 600);
+      $el.promise().always(function(){
+        promiseLog('promise().always() - 无论成功失败都执行');
+      });
+      promiseLog('已绑定 always 回调');
+    });
+    $('#btnWhenDone').on('click', function(){
+      const $el1 = $('#promise1').stop(true, false).css({left: '0px'});
+      const $el2 = $('#promise2').stop(true, false).css({left: '0px', display: 'block'});
+      $el1.animate({left: '200px'}, 800);
+      $el2.fadeOut(800);
+      $.when($el1.promise(), $el2.promise()).done(function(){
+        promiseLog('$.when().done() - 两个动画都完成');
+      });
+      promiseLog('等待两个元素的动画都完成');
+    });
+    $('#btnWhenFail').on('click', function(){
+      const $el1 = $('#promise1').stop(true, false).css({left: '0px'});
+      $el1.animate({left: '200px'}, 600).promise().then(function(){
+        promiseLog('动画成功，但抛出错误');
+        throw new Error('测试失败');
+      }).fail(function(){
+        promiseLog('$.when().fail() - Promise 失败时触发');
+      });
+    });
+
+    // ========== 队列操作扩展 ==========
+    const $queueExtendOut = $('#queueExtendOut');
+    function queueExtendLog(msg) { $queueExtendOut.text($queueExtendOut.text() + msg + '\n'); }
+    $('#btnQueueRead').on('click', function(){
+      const $el = $('#queueExtendDemo');
+      const queue = $el.queue();
+      queueExtendLog(`读取队列: 长度=${queue.length}`);
+      queue.forEach((fn, i) => {
+        queueExtendLog(`  项 ${i+1}: ${fn.name || '匿名函数'}`);
+      });
+    });
+    $('#btnQueueSet').on('click', function(){
+      const $el = $('#queueExtendDemo').stop(true, false).css({left: '0px'});
+      $el.queue([
+        function(next){
+          queueExtendLog('队列项 1: 移动到 100px');
+          $(this).animate({left: '100px'}, 400, next);
+        },
+        function(next){
+          queueExtendLog('队列项 2: 移动到 200px');
+          $(this).animate({left: '200px'}, 400, next);
+        }
+      ]);
+      $el.dequeue();
+      queueExtendLog('设置新队列并执行');
+    });
+    $('#btnQueueClear').on('click', function(){
+      const $el = $('#queueExtendDemo');
+      $el.animate({left: '200px'}, 1000)
+        .animate({left: '0px'}, 1000);
+      setTimeout(() => {
+        $el.clearQueue();
+        queueExtendLog('clearQueue() - 清空队列（不停止当前动画）');
+        queueExtendLog('当前动画继续执行，但后续队列项被清除');
+      }, 500);
+    });
+    $('#btnQueueFunction').on('click', function(){
+      const $el = $('#queueExtendDemo').stop(true, false).css({left: '0px'});
+      $el.queue(function(next){
+        queueExtendLog('队列函数: 执行自定义逻辑');
+        setTimeout(() => {
+          queueExtendLog('  延迟 300ms 后调用 next()');
+          next(); // 继续队列
+        }, 300);
+      }).queue(function(next){
+        queueExtendLog('队列函数: 执行动画');
+        $(this).animate({left: '200px'}, 400, next);
+      }).dequeue();
+      queueExtendLog('队列中可以放置函数，手动控制执行流程');
+    });
+
+    // ========== 可动画属性扩展 ==========
+    const $propsOut = $('#propsOut');
+    function propsLog(msg) { $propsOut.text($propsOut.text() + msg + '\n'); }
+    $('#btnPropsMargin').on('click', function(){
+      const $el = $('#propsDemo').stop(true, false).css({margin: '0', padding: '0'});
+      $el.animate({marginLeft: '50px', padding: '20px'}, 600);
+      propsLog('margin/padding 动画: marginLeft, padding');
+    });
+    $('#btnPropsFontSize').on('click', function(){
+      const $el = $('#propsDemo').stop(true, false).css({fontSize: '12px'});
+      $el.animate({fontSize: '24px'}, 600);
+      propsLog('fontSize 动画: 字体大小变化');
+    });
+    $('#btnPropsBorder').on('click', function(){
+      const $el = $('#propsDemo').stop(true, false).css({borderWidth: '0px'});
+      $el.animate({borderWidth: '10px'}, 600);
+      propsLog('borderWidth 动画: 边框宽度变化');
+    });
+    $('#btnPropsRelative').on('click', function(){
+      const $el = $('#propsDemo').stop(true, false).css({left: '0px', width: '80px'});
+      $el.animate({left: '+=100px', width: '-=20px'}, 600);
+      propsLog('相对值: left += 100px, width -= 20px');
+    });
+    $('#btnPropsString').on('click', function(){
+      const $el = $('#propsDemo').stop(true, false).css({left: '0px', opacity: '1'});
+      $el.animate({left: '200px', opacity: 'hide'}, 600);
+      propsLog("字符串值: opacity 'hide' (等价于 0)");
+      propsLog("也支持 'show'(1) 和 'toggle'");
+    });
+  </script>
+</body>
+</html>
+
+

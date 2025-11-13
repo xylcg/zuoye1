@@ -1,0 +1,965 @@
+<!--
+教案（40 分钟）：03 事件模型与委托
+
+【目标】
+- 熟练绑定/解绑事件：on/off；掌握命名空间与一次性 one()
+- 理解事件对象与传播：target/currentTarget、preventDefault/stopPropagation
+- 掌握事件委托模式（容器一次绑定，处理动态元素）与自定义事件
+
+- 快速判断口诀
+- target = “谁被点到了”
+- currentTarget = “谁在执行这个回调”
+
+// 阻止 a 的默认跳转，但仍会触发父级的 click
+$('a.link').on('click', function(e) {
+  e.preventDefault();
+});
+
+// 阻止事件冒泡到父级，但 a 仍会跳转（除非再加 preventDefault）
+$('a.link').on('click', function(e) {
+  e.stopPropagation();
+});
+
+// 两者都阻止（等价于 jQuery 回调里 return false）
+$('a.link').on('click', function(e) {
+  e.preventDefault();
+  e.stopPropagation();
+});
+
+【课前准备（2 分）】
+- 打开本文件；Console 展示 e.target/currentTarget 差别
+
+【0–5 分｜事件模型】
+- 事件流（捕获→目标→冒泡）简述；jQuery 默认监听冒泡阶段
+- on(types, [selector], handler) 三参形式：有 selector 即“委托”
+
+【5–15 分｜基础绑定与事件对象】
+- 绑定：$('#add').on('click', handler)
+- 事件对象 e：e.target（实际点击）/ e.currentTarget（绑定者）
+- 阻止：e.preventDefault()、e.stopPropagation()
+- once：.one('click', fn)（触发一次即销毁）
+- 实操：添加项后触发自定义事件 change.count（见本页）
+
+
+
+
+【15–25 分｜事件委托（重点）】
+- 场景：动态列表新增/删除；给容器一次绑定，利用冒泡判断目标
+- 模式：$('#list').on('click', 'span.txt', handler)；与非委托对比（重复绑定/内存）
+- 在 handler 中判断：if (!$(e.target).is('span.txt')) return;
+- 实操：点击文字切换 done；点击删除移除并触发统计
+
+【25–32 分｜命名空间与解绑】
+- 命名空间：'click.ns' 用于分组解绑；off('.ns') 一键移除
+- 练习：点击“取消委托(.ns)”后，列表点击不再响应
+- 小测：写出只解绑“列表点击”的 off 语句
+
+【32–37 分｜自定义事件与全局事件】
+- 自定义：.trigger('change.count')，结合 .on('change.count', fn)
+- 全局 Ajax 事件（预告下节）：ajaxStart/ajaxStop 做 loading
+- 键盘/输入：keydown/input（说明防抖节流将在性能节讲）
+
+【37–40 分｜练习与复盘】
+- 练习 A：给 li.item 增加 hover 高亮（mouseenter/mouseleave）
+- 练习 B：把点击切换逻辑改为只对未完成项生效
+- 复盘：委托优先；善用命名空间；用 e.target + .is 判断；自定义事件解耦
+
+【讲师脚本】
+- 06:00 Console 显示 target vs currentTarget
+- 16:00 编写委托：list.on('click','span.txt',...)
+- 26:00 展示 off('.ns') 的效果
+- 34:00 触发 trigger 并更新 document.title
+-->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>03 事件模型与委托</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; padding: 24px; }
+    .card { border: 1px solid #d0d7de; border-radius: 8px; padding: 12px; margin: 8px 0; }
+    .item { padding: 6px 8px; border: 1px solid #eee; border-radius: 6px; margin: 4px 0; display:flex; align-items:center; gap:8px; }
+    .done { text-decoration: line-through; color: #8b949e; }
+    .sel { outline: 2px dashed #f59e0b; background: #fff7ed; }
+    .hl-red { color: #b42318; }
+    .hl-bg { background: #e0f2fe; }
+    pre { background:#0b1020; color:#d0d7de; padding:10px; border-radius:8px; overflow:auto; max-height:200px; font-size:13px; }
+    .muted { color: #6e7781; font-size: 14px; }
+    table.tbl { width: 100%; border-collapse: collapse; margin-top: 8px; }
+    .tbl th, .tbl td { border: 1px solid #e5e7eb; padding: 6px; font-size: 14px; }
+    .tbl th { background: #f8fafc; text-align: left; }
+    .event-box { padding: 12px; border: 1px solid #eee; border-radius: 6px; margin: 4px 0; cursor: pointer; }
+    .hover-demo:hover { background: #f0f9ff; }
+  </style>
+</head>
+<body>
+  <h1>03 事件模型与委托</h1>
+
+  <div class="card">
+    <p class="muted">本章要点速查</p>
+    <ul class="muted">
+      <li>事件对象：<code>e.target</code>（实际触发者）/ <code>e.currentTarget</code>（绑定者）；<code>e.preventDefault()</code> 阻止默认 / <code>e.stopPropagation()</code> 阻止冒泡。</li>
+      <li>事件委托：<code>$(container).on('click', selector, fn)</code> 一次绑定处理动态元素；避免重复绑定，节省内存。</li>
+      <li>命名空间：<code>'click.ns'</code> 用于分组解绑；<code>off('.ns')</code> 一键移除所有同名空间事件。</li>
+      <li>自定义事件：<code>.trigger('event')</code> 触发；<code>triggerHandler</code> 不冒泡且不触发浏览器默认行为。</li>
+      <li>事件流：捕获 → 目标 → 冒泡；jQuery 默认监听冒泡阶段；委托依赖冒泡机制。</li>
+    </ul>
+    <table class="tbl">
+      <thead>
+        <tr><th>类别</th><th>API/属性</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td rowspan="5">绑定/解绑</td><td>.on(types, [selector], handler)</td><td>绑定（有 selector 为委托）</td></tr>
+        <tr><td>.off(types, [selector], [handler])</td><td>解绑</td></tr>
+        <tr><td>.one(types, [selector], handler)</td><td>一次性绑定</td></tr>
+        <tr><td>.trigger(event, [data])</td><td>触发自定义事件</td></tr>
+        <tr><td>.triggerHandler(event, [data])</td><td>触发但不冒泡</td></tr>
+        <tr><td rowspan="7">事件对象</td><td>e.target</td><td>实际触发事件的元素</td></tr>
+        <tr><td>e.currentTarget</td><td>绑定事件的元素（this 指向它）</td></tr>
+        <tr><td>e.type</td><td>事件类型（'click'）</td></tr>
+        <tr><td>e.which / e.keyCode</td><td>按键码</td></tr>
+        <tr><td>e.preventDefault()</td><td>阻止默认行为（例如取消表单提交、链接跳转），事件仍会继续冒泡</td></tr>
+        <tr><td>e.stopPropagation()</td><td>阻止事件冒泡到父级，但不会阻止默认行为</td></tr>
+        <tr><td>e.stopImmediatePropagation()</td><td>阻止冒泡，同时阻止当前元素上后续同类 handler 执行</td></tr>
+        <tr><td>e.originalEvent</td><td>原始原生事件对象</td></tr>
+        <tr><td>e.delegateTarget</td><td>委托绑定的元素</td></tr>
+        <tr><td>e.relatedTarget</td><td>相关元素（mouseenter/leave）</td></tr>
+        <tr><td>e.result</td><td>上一个 handler 的返回值</td></tr>
+        <tr><td>e.namespace</td><td>事件命名空间</td></tr>
+        <tr><td>e.isDefaultPrevented()</td><td>检查是否阻止默认</td></tr>
+        <tr><td>e.isPropagationStopped()</td><td>检查是否阻止冒泡</td></tr>
+        <tr><td>e.isImmediatePropagationStopped()</td><td>检查是否阻止立即传播</td></tr>
+        <tr><td>e.clientX/clientY / e.screenX/screenY / e.offsetX/offsetY</td><td>坐标系列</td></tr>
+        <tr><td>e.button</td><td>鼠标按键（0左/1中/2右）</td></tr>
+        <tr><td>e.charCode</td><td>字符码（keypress）</td></tr>
+        <tr><td rowspan="5">鼠标事件</td><td>click/dblclick</td><td>单击/双击</td></tr>
+        <tr><td>mousedown/mouseup/mousemove</td><td>按下/释放/移动</td></tr>
+        <tr><td>mouseenter/mouseleave</td><td>进入/离开（不冒泡）</td></tr>
+        <tr><td>mouseover/mouseout</td><td>进入/离开（会冒泡）</td></tr>
+        <tr><td>contextmenu / hover(fn1, fn2)</td><td>右键菜单 / 简写</td></tr>
+        <tr><td rowspan="3">键盘事件</td><td>keydown/keyup/keypress</td><td>按下/释放/字符</td></tr>
+        <tr><td>e.which / e.keyCode</td><td>按键码（Enter=13, Esc=27）</td></tr>
+        <tr><td>e.shiftKey / e.ctrlKey / e.metaKey</td><td>修饰键</td></tr>
+        <tr><td rowspan="5">表单事件</td><td>focus/blur</td><td>聚焦/失焦</td></tr>
+        <tr><td>change</td><td>值变化（失焦后）</td></tr>
+        <tr><td>input</td><td>实时输入</td></tr>
+        <tr><td>select</td><td>文本选择</td></tr>
+        <tr><td>submit</td><td>表单提交</td></tr>
+        <tr><td rowspan="3">窗口事件</td><td>scroll/resize</td><td>滚动/调整大小</td></tr>
+        <tr><td>load/unload/beforeunload</td><td>加载/卸载/离开前</td></tr>
+        <tr><td>error</td><td>错误事件</td></tr>
+        <tr><td rowspan="4">触摸事件</td><td>touchstart/touchmove/touchend</td><td>开始/移动/结束</td></tr>
+        <tr><td>touchcancel</td><td>取消触摸</td></tr>
+        <tr><td>e.touches / e.changedTouches</td><td>触摸点列表</td></tr>
+        <tr><td>e.originalEvent.touches</td><td>原生触摸数据</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <p>一次绑定，处理将来新增的元素；命名空间与自定义事件示例。</p>
+    <p>
+      <input id="text" placeholder="要做什么" />
+      <button id="add">添加</button>
+      <button id="unbind">取消委托(.ns)</button>
+    </p>
+    <ul id="list"></ul>
+  </div>
+
+  <div class="card">
+    <p>preventDefault vs stopPropagation vs return false；一次性 .one()</p>
+    <div id="outer" style="padding:8px; border:1px dashed #d0d7de;">
+      <a id="link" class="link" href="https://example.com" target="_blank">一个链接</a>
+    </div>
+    <p>
+      <button id="btnPD">只 preventDefault（不跳转，仍冒泡）</button>
+      <button id="btnSP">只 stopPropagation（跳转，父级不触发）</button>
+      <button id="btnBoth">两者都阻止（等价 return false）</button>
+      <button id="btnOne">.one('click')</button>
+    </p>
+    <pre id="log"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">事件对象详解：e.target / e.currentTarget / e.type / e.which / e.data。</p>
+    <div id="evtObjDemo">
+      <div class="event-box">
+        <strong>父级</strong>
+        <button class="btn-inner">子按钮</button>
+        <span>文本节点</span>
+      </div>
+    </div>
+    <p>
+      <button id="btnTargetDemo">点击上面区域查看 target/currentTarget</button>
+      <button id="btnEvtData">传递 data 参数</button>
+    </p>
+    <pre id="evtObjOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">事件委托 vs 非委托对比（动态新增元素的处理）。</p>
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:16px;">
+      <div>
+        <p class="muted">委托方式（推荐）</p>
+        <ul id="listDelegate">
+          <li class="item">A <button class="rm">删</button></li>
+        </ul>
+        <button id="addDeleg">添加项</button>
+        <pre id="delegOut" style="font-size:12px; max-height:100px;"></pre>
+      </div>
+      <div>
+        <p class="muted">非委托方式（不推荐动态元素）</p>
+        <ul id="listDirect">
+          <li class="item">A <button class="rm2">删</button></li>
+        </ul>
+        <button id="addDirect">添加项</button>
+        <pre id="directOut" style="font-size:12px; max-height:100px;"></pre>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <p class="muted">键盘事件：keydown/keyup/keypress、e.which/keyCode、修饰键检测。</p>
+    <input id="keyInput" type="text" placeholder="在此输入，观察按键事件" />
+    <p>
+      <button id="btnKeyCodes">常用键码表</button>
+    </p>
+    <pre id="keyOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">鼠标事件：click/dblclick/mousedown/mouseup/mousemove/mouseenter/mouseleave/hover。</p>
+    <div id="mouseDemo" class="event-box hover-demo" style="min-height:80px;">
+      <p>鼠标操作区域：点击/双击/按下/移动/进入/离开</p>
+    </div>
+    <p>
+      <button id="btnMouseEvents">绑定所有鼠标事件</button>
+      <button id="btnHoverDemo">hover 演示</button>
+    </p>
+    <pre id="mouseOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">表单事件：focus/blur/change/input/submit。</p>
+    <form id="formEvt">
+      <label>输入：<input id="formInput" type="text" value="初始值" /></label>
+      <label>下拉：<select id="formSelect"><option>A</option><option>B</option></select></label>
+      <button type="submit">提交</button>
+    </form>
+    <p>
+      <button id="btnFormEvents">绑定表单事件</button>
+    </p>
+    <pre id="formOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">窗口事件：scroll/resize。</p>
+    <div id="winDemo" style="height:100px; overflow:auto; border:1px dashed #d0d7de; padding:8px;">
+      <div style="height:200px;">可滚动区域</div>
+    </div>
+    <p>
+      <button id="btnWinEvents">绑定窗口/滚动事件</button>
+      <button id="btnResizeWin">模拟 resize</button>
+    </p>
+    <pre id="winOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">命名空间详细用法：分组管理、选择性解绑。</p>
+    <div id="nsDemo">
+      <button id="btnNs1" class="event-box">按钮1</button>
+      <button id="btnNs2" class="event-box">按钮2</button>
+    </div>
+    <p>
+      <button id="btnBindNs">绑定 .click.app/.click.ui 命名空间</button>
+      <button id="btnOffNsApp">off('.app') 只解绑 .app</button>
+      <button id="btnOffNsAll">off('click') 解绑所有 click</button>
+    </p>
+    <pre id="nsOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">自定义事件：trigger/triggerHandler、传递 data 参数。</p>
+    <div id="customDemo">
+      <button id="btnCustom">触发自定义事件</button>
+      <div id="customTarget" class="event-box">监听区域</div>
+    </div>
+    <p>
+      <button id="btnTrigger">.trigger('custom.event')</button>
+      <button id="btnTriggerHandler">.triggerHandler（不冒泡）</button>
+      <button id="btnTriggerData">trigger 传递 data</button>
+    </p>
+    <pre id="customOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">stopPropagation vs stopImmediatePropagation：阻止传播的程度。</p>
+    <div id="stopDemo">
+      <div class="event-box" id="stopParent">
+        父级（2个处理）
+        <button id="stopBtn" class="event-box">按钮（2个处理）</button>
+      </div>
+    </div>
+    <p>
+      <button id="btnStopProp">stopPropagation（阻止冒泡）</button>
+      <button id="btnStopImmed">stopImmediatePropagation（阻止冒泡+同元素其他处理）</button>
+      <button id="btnResetStop">重置绑定</button>
+    </p>
+    <pre id="stopOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">事件对象扩展属性：e.originalEvent、e.delegateTarget、e.relatedTarget、e.result、e.namespace、坐标系列、检查方法。</p>
+    <div id="evtExtendDemo" class="event-box" style="min-height:60px;">
+      <button id="evtExtendBtn">按钮（委托绑定）</button>
+      <span>鼠标移入/移出查看 relatedTarget</span>
+    </div>
+    <p>
+      <button id="btnOriginalEvent">e.originalEvent 原始事件</button>
+      <button id="btnDelegateTarget">e.delegateTarget 委托元素</button>
+      <button id="btnRelatedTarget">e.relatedTarget 相关元素</button>
+      <button id="btnResult">e.result 返回值</button>
+      <button id="btnNamespace">e.namespace 命名空间</button>
+      <button id="btnCoordinates">坐标系列（client/screen/offset）</button>
+      <button id="btnCheckMethods">检查方法（isDefaultPrevented 等）</button>
+    </p>
+    <pre id="evtExtendOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">鼠标事件补充：mouseover/mouseout（会冒泡）vs mouseenter/mouseleave（不冒泡）、contextmenu。</p>
+    <div id="mouseExtendDemo" class="event-box" style="min-height:80px;">
+      <div style="padding:8px; border:1px dashed #ccc; margin:4px 0;">内部区域</div>
+      <p>鼠标操作：over/out 会冒泡，enter/leave 不冒泡</p>
+    </div>
+    <p>
+      <button id="btnMouseOver">mouseover/mouseout（会冒泡）</button>
+      <button id="btnMouseEnter">mouseenter/mouseleave（不冒泡）</button>
+      <button id="btnContextMenu">contextmenu 右键菜单</button>
+    </p>
+    <pre id="mouseExtendOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">表单事件补充：select 文本选择事件。</p>
+    <div id="formExtendDemo">
+      <input id="selectInput" type="text" value="选中这段文字" />
+      <textarea id="selectTextarea" rows="3">这是一段可以选择的文本内容</textarea>
+    </div>
+    <p>
+      <button id="btnSelectEvent">绑定 select 事件</button>
+    </p>
+    <pre id="formExtendOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">窗口事件补充：beforeunload、error。</p>
+    <div id="winExtendDemo">
+      <img id="errorImg" src="nonexistent.jpg" alt="会触发错误的图片" style="display:none;" />
+      <p>beforeunload: 离开页面前确认</p>
+      <p>error: 资源加载错误</p>
+    </div>
+    <p>
+      <button id="btnBeforeUnload">绑定 beforeunload</button>
+      <button id="btnErrorEvent">绑定 error 事件</button>
+      <button id="btnTriggerError">触发错误</button>
+    </p>
+    <pre id="winExtendOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">触摸事件（移动端）：touchstart/touchmove/touchend/touchcancel、触摸点数据。</p>
+    <div id="touchDemo" class="event-box" style="min-height:100px; touch-action:none;">
+      <p>触摸区域（移动设备或模拟触摸）</p>
+      <p class="muted" style="font-size:12px;">在移动设备上操作，或使用 Chrome DevTools 模拟触摸</p>
+    </div>
+    <p>
+      <button id="btnTouchEvents">绑定触摸事件</button>
+    </p>
+    <pre id="touchOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">事件绑定方法补充：on() 的 data 参数用法、one() 的委托用法。</p>
+    <div id="onDataDemo">
+      <button id="onDataBtn1">按钮1（带 data）</button>
+      <button id="onDataBtn2">按钮2（委托 + data）</button>
+      <div id="onDataContainer">
+        <button class="onDataChild">动态按钮（委托 + data）</button>
+      </div>
+      <button id="addOnDataBtn">添加动态按钮</button>
+    </div>
+    <p>
+      <button id="btnOnData">on(events, data, handler) 带数据绑定</button>
+      <button id="btnOnDataDelegate">on(events, selector, data, handler) 委托 + 数据</button>
+      <button id="btnOneDelegate">one(events, selector, handler) 一次性委托</button>
+    </p>
+    <pre id="onDataOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">已废弃的事件方法（了解即可）：bind()/unbind()、delegate()/undelegate()、live()/die()。</p>
+    <div id="deprecatedDemo">
+      <button id="deprecatedBtn">测试按钮</button>
+      <p class="muted" style="font-size:12px;">注意：这些方法已废弃，推荐使用 .on() / .off()</p>
+    </div>
+    <p>
+      <button id="btnBindDemo">bind() 演示（已废弃）</button>
+      <button id="btnDelegateDemo">delegate() 演示（已废弃）</button>
+      <button id="btnLiveDemo">live() 演示（已废弃）</button>
+    </p>
+    <pre id="deprecatedOut"></pre>
+  </div>
+
+  <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+  <script>
+    $('#add').on('click', function(){
+      const val = $('#text').val().trim(); if(!val) return;
+      const $li = $('<li class="item"/>')
+        .append($('<span class="txt"/>').text(val))
+        .append($('<button class="rm"/>').text('删除'));
+      $('#list').append($li);
+      $('#text').val('');
+      // 触发自定义事件（演示）
+      $('#list').trigger('change.count');
+    });
+
+    // 委托：一次绑定，处理后续新增项（命名空间 .ns）
+    $('#list').on('click.ns', 'span.txt', function(){
+      $(this).closest('.item').toggleClass('done');
+    });
+    $('#list').on('click.ns', 'button.rm', function(){
+      $(this).closest('.item').remove();
+      $('#list').trigger('change.count');
+    });
+
+    // 自定义事件：统计数量
+    $('#list').on('change.count', function(){
+      document.title = '总数：' + $('#list .item').length;
+    });
+
+    // 取消委托（命名空间）
+    $('#unbind').on('click', function(){ $('#list').off('.ns'); });
+
+    // preventDefault / stopPropagation / both
+    const $log = $('#log');
+    function log(msg){ $log.text($log.text() + msg + "\n"); }
+    $('#outer').on('click', function(){ log('outer click'); });
+    function clearHandlers(){ $('#link').off('.ctl'); $log.text(''); }
+    $('#btnPD').on('click', function(){ clearHandlers();
+      $('#link').on('click.ctl', function(e){ e.preventDefault(); log('link click: preventDefault'); });
+    });
+    $('#btnSP').on('click', function(){ clearHandlers();
+      $('#link').on('click.ctl', function(e){ e.stopPropagation(); log('link click: stopPropagation'); });
+    });
+    $('#btnBoth').on('click', function(){ clearHandlers();
+      $('#link').on('click.ctl', function(e){ e.preventDefault(); e.stopPropagation(); log('link click: both'); return false; });
+    });
+    $('#btnOne').on('click', function(){ clearHandlers();
+      $('#link').one('click.ctl', function(e){ e.preventDefault(); log('link click: once'); });
+    });
+
+    // ========== 事件对象详解 ==========
+    const $evtOut = $('#evtObjOut');
+    function evtLog(msg) { $evtOut.text($evtOut.text() + msg + '\n'); }
+    $('#btnTargetDemo').on('click', function(){
+      $evtOut.text('');
+      $('#evtObjDemo .event-box').off('click.evtObj').on('click.evtObj', function(e){
+        evtLog(`e.target: ${e.target.tagName || 'TEXT'} - ${e.target.textContent.trim()}`);
+        evtLog(`e.currentTarget: ${e.currentTarget.tagName} (this 指向它)`);
+        evtLog(`e.type: ${e.type}`);
+        evtLog(`e.which: ${e.which} (鼠标按键: 1左/2中/3右)`);
+        evtLog(`e.pageX/Y: ${e.pageX}, ${e.pageY}`);
+        evtLog(`e.timeStamp: ${e.timeStamp}`);
+        evtLog('---');
+      });
+      evtLog('已绑定点击事件，请点击上面区域');
+    });
+    $('#btnEvtData').on('click', function(){
+      $evtOut.text('');
+      $('#evtObjDemo .event-box').off('click.evtData').on('click.evtData', {name: '张三', age: 20}, function(e){
+        evtLog(`传递的数据: ${JSON.stringify(e.data)}`);
+        evtLog(`在 handler 中通过 e.data 访问`);
+      });
+      evtLog('已绑定带 data 参数的事件，点击区域查看');
+    });
+
+    // ========== 事件委托 vs 非委托 ==========
+    let delegCount = 1, directCount = 1;
+    const $delegOut = $('#delegOut'), $directOut = $('#directOut');
+    function delegLog(msg) { $delegOut.text($delegOut.text() + msg + '\n'); }
+    function directLog(msg) { $directOut.text($directOut.text() + msg + '\n'); }
+
+    // 委托：容器一次绑定，后续新增元素自动处理
+    $('#listDelegate').on('click.deleg', 'button.rm', function(){
+      $(this).closest('.item').remove();
+      delegLog('删除成功（委托方式，新增项也能响应）');
+    });
+
+    // 非委托：需要手动绑定每个新元素
+    function bindDirectRm($btn) {
+      $btn.off('click.direct').on('click.direct', function(){
+        $(this).closest('.item').remove();
+        directLog('删除成功（需手动绑定每个新元素）');
+      });
+    }
+    bindDirectRm($('#listDirect button.rm2')); // 绑定初始项
+
+    $('#addDeleg').on('click', function(){
+      const $li = $('<li class="item"/>').text(String.fromCharCode(64 + ++delegCount) + ' ').append($('<button class="rm"/>').text('删'));
+      $('#listDelegate').append($li);
+      delegLog(`添加项 ${String.fromCharCode(64 + delegCount)}（无需重新绑定）`);
+    });
+
+    $('#addDirect').on('click', function(){
+      const $li = $('<li class="item"/>').text(String.fromCharCode(64 + ++directCount) + ' ').append($('<button class="rm2"/>').text('删'));
+      $('#listDirect').append($li);
+      bindDirectRm($li.find('button.rm2')); // 必须手动绑定
+      directLog(`添加项 ${String.fromCharCode(64 + directCount)}（需手动绑定新按钮）`);
+    });
+
+    // ========== 键盘事件 ==========
+    const $keyOut = $('#keyOut');
+    function keyLog(msg) { $keyOut.text($keyOut.text() + msg + '\n'); }
+    $('#btnKeyCodes').on('click', function(){
+      $keyOut.text('');
+      keyLog('常用键码:');
+      keyLog('Enter=13, Esc=27, Space=32, ArrowUp=38, ArrowDown=40, ArrowLeft=37, ArrowRight=39');
+      keyLog('Backspace=8, Delete=46, Tab=9, Shift=16, Ctrl=17, Alt=18');
+      keyLog('---\n绑定键盘事件:');
+      $('#keyInput').off('keydown.key keyup.key keypress.key')
+        .on('keydown.key', function(e){ keyLog(`keydown: ${e.which} (${String.fromCharCode(e.which) || '特殊键'})`); })
+        .on('keyup.key', function(e){ keyLog(`keyup: ${e.which}`); })
+        .on('keypress.key', function(e){ keyLog(`keypress: ${e.which} (字符键)`); })
+        .on('keydown.key', function(e){
+          if (e.shiftKey) keyLog('  [Shift 被按下]');
+          if (e.ctrlKey || e.metaKey) keyLog('  [Ctrl/Cmd 被按下]');
+          if (e.which === 13) { e.preventDefault(); keyLog('  [Enter 被阻止，不换行]'); }
+        });
+      keyLog('请在输入框中输入，观察事件');
+    });
+
+    // ========== 鼠标事件 ==========
+    const $mouseOut = $('#mouseOut');
+    function mouseLog(msg) { $mouseOut.text($mouseOut.text() + msg + '\n'); }
+    $('#btnMouseEvents').on('click', function(){
+      $mouseOut.text('');
+      const $demo = $('#mouseDemo');
+      $demo.off('click.m click.dbl mousedown.m mouseup.m mousemove.m mouseenter.m mouseleave.m');
+      $demo.on('click.m', function(e){ mouseLog(`click: 位置(${e.pageX}, ${e.pageY})`); });
+      $demo.on('dblclick.m', function(e){ mouseLog(`dblclick: 双击`); });
+      $demo.on('mousedown.m', function(e){ mouseLog(`mousedown: 按键 ${e.which} (1左/2中/3右)`); });
+      $demo.on('mouseup.m', function(e){ mouseLog(`mouseup: 按键 ${e.which}`); });
+      $demo.on('mousemove.m', function(e){ if (e.which) mouseLog(`mousemove: (${e.pageX}, ${e.pageY})`); });
+      $demo.on('mouseenter.m', function(){ mouseLog('mouseenter: 鼠标进入（不冒泡）'); });
+      $demo.on('mouseleave.m', function(){ mouseLog('mouseleave: 鼠标离开（不冒泡）'); });
+      mouseLog('已绑定所有鼠标事件，请在区域操作');
+    });
+    $('#btnHoverDemo').on('click', function(){
+      $mouseOut.text('');
+      $('#mouseDemo').off('mouseenter.h mouseleave.h')
+        .hover(
+          function(){ mouseLog('hover 进入（mouseenter）'); $(this).addClass('hl-bg'); },
+          function(){ mouseLog('hover 离开（mouseleave）'); $(this).removeClass('hl-bg'); }
+        );
+      mouseLog('已绑定 hover，鼠标移入/移出查看');
+    });
+
+    // ========== 表单事件 ==========
+    const $formOut = $('#formOut');
+    function formLog(msg) { $formOut.text($formOut.text() + msg + '\n'); }
+    $('#btnFormEvents').on('click', function(){
+      $formOut.text('');
+      const $input = $('#formInput'), $select = $('#formSelect'), $form = $('#formEvt');
+      $input.off('focus.f blur.f change.f input.f')
+        .on('focus.f', function(){ formLog('focus: 输入框获得焦点'); })
+        .on('blur.f', function(){ formLog('blur: 输入框失去焦点'); })
+        .on('change.f', function(e){ formLog(`change: 值变为 "${e.target.value}" (失焦后触发)`); })
+        .on('input.f', function(e){ formLog(`input: 实时输入 "${e.target.value}"`); });
+      $select.off('change.f').on('change.f', function(e){ formLog(`select change: 选择 "${e.target.value}"`); });
+      $form.off('submit.f').on('submit.f', function(e){
+        e.preventDefault();
+        formLog('submit: 表单提交被阻止（preventDefault）');
+        return false;
+      });
+      formLog('已绑定表单事件，请操作输入框/下拉框/提交');
+    });
+
+    // ========== 窗口/滚动事件 ==========
+    const $winOut = $('#winOut');
+    function winLog(msg) { $winOut.text($winOut.text() + msg + '\n'); }
+    $('#btnWinEvents').on('click', function(){
+      $winOut.text('');
+      const $winDemo = $('#winDemo');
+      $winDemo.off('scroll.w');
+      $(window).off('resize.w scroll.w');
+      $winDemo.on('scroll.w', function(){ winLog(`scroll: 滚动位置 ${this.scrollTop}`); });
+      $(window).on('resize.w', function(){ winLog(`window resize: ${window.innerWidth}x${window.innerHeight}`); })
+        .on('scroll.w', function(){ winLog(`window scroll: ${window.scrollY}`); });
+      winLog('已绑定滚动/窗口事件，请滚动页面或调整窗口大小');
+    });
+    $('#btnResizeWin').on('click', function(){
+      $(window).trigger('resize');
+      winLog('手动触发 resize 事件');
+    });
+
+    // ========== 命名空间 ==========
+    const $nsOut = $('#nsOut');
+    function nsLog(msg) { $nsOut.text($nsOut.text() + msg + '\n'); }
+    $('#btnBindNs').on('click', function(){
+      $nsOut.text('');
+      $('#btnNs1, #btnNs2').off('click.app click.ui');
+      $('#btnNs1').on('click.app', function(){ nsLog('按钮1: click.app 触发'); })
+        .on('click.ui', function(){ nsLog('按钮1: click.ui 触发'); });
+      $('#btnNs2').on('click.app', function(){ nsLog('按钮2: click.app 触发'); })
+        .on('click.ui', function(){ nsLog('按钮2: click.ui 触发'); });
+      nsLog('已绑定 .click.app 和 .click.ui，点击按钮查看');
+    });
+    $('#btnOffNsApp').on('click', function(){
+      $('#btnNs1, #btnNs2').off('.app');
+      nsLog('已解绑 .app 命名空间，只保留 .ui');
+    });
+    $('#btnOffNsAll').on('click', function(){
+      $('#btnNs1, #btnNs2').off('click');
+      nsLog('已解绑所有 click 事件');
+    });
+
+    // ========== 自定义事件 ==========
+    const $customOut = $('#customOut');
+    function customLog(msg) { $customOut.text($customOut.text() + msg + '\n'); }
+    $('#customTarget').on('custom.event', function(e, data1, data2){
+      customLog(`自定义事件触发: data1=${data1}, data2=${data2}`);
+    });
+    $('#customDemo').on('custom.event', function(e, data1, data2){
+      customLog(`父级也监听到（冒泡）: data1=${data1}, data2=${data2}`);
+    });
+    $('#btnTrigger').on('click', function(){
+      $('#customTarget').trigger('custom.event', ['value1', 'value2']);
+      customLog('使用 .trigger() 触发（会冒泡）');
+    });
+    $('#btnTriggerHandler').on('click', function(){
+      const ret = $('#customTarget').triggerHandler('custom.event', ['v1', 'v2']);
+      customLog(`使用 .triggerHandler() 触发（不冒泡，返回 handler 返回值: ${ret}）`);
+    });
+    $('#btnTriggerData').on('click', function(){
+      $('#customTarget').trigger('custom.event', [{name: 'test'}, 123]);
+      customLog('传递复杂 data 对象');
+    });
+
+    // ========== stopPropagation vs stopImmediatePropagation ==========
+//     阻止冒泡：让事件别再往上层节点传播。
+// e.stopPropagation()：事件不会再冒泡到父节点，但同一个元素上其它已注册的同类事件还能执行。
+// e.stopImmediatePropagation()：更彻底，除了阻止冒泡，还阻止当前元素上后续绑定的同类事件。
+    const $stopOut = $('#stopOut');
+    function stopLog(msg) { $stopOut.text($stopOut.text() + msg + '\n'); }
+    function resetStopHandlers() {
+      $('#stopBtn, #stopParent').off('click.stop');
+      $('#stopBtn').on('click.stop', function(){ stopLog('按钮 handler 1'); })
+        .on('click.stop', function(){ stopLog('按钮 handler 2'); });
+      $('#stopParent').on('click.stop', function(){ stopLog('父级 handler 1'); })
+        .on('click.stop', function(){ stopLog('父级 handler 2'); });
+    }
+    resetStopHandlers();
+    $('#btnResetStop').on('click', function(){
+      $stopOut.text('');
+      resetStopHandlers();
+      stopLog('已重置绑定（按钮和父级各2个 handler）');
+    });
+    $('#btnStopProp').on('click', function(){
+      $stopOut.text('');
+      resetStopHandlers();
+      $('#stopBtn').off('click.stop').on('click.stop', function(e){
+        stopLog('按钮 handler 1 (stopPropagation)');
+        e.stopPropagation(); // 阻止冒泡，但同元素其他 handler 仍执行
+      }).on('click.stop', function(){ stopLog('按钮 handler 2 (仍执行)'); });
+      stopLog('已设置 stopPropagation，点击按钮：同元素 handler 2 仍执行，但父级不触发');
+    });
+    $('#btnStopImmed').on('click', function(){
+      $stopOut.text('');
+      resetStopHandlers();
+      $('#stopBtn').off('click.stop').on('click.stop', function(e){
+        stopLog('按钮 handler 1 (stopImmediatePropagation)');
+        e.stopImmediatePropagation(); // 阻止冒泡 + 同元素其他 handler
+      }).on('click.stop', function(){ stopLog('按钮 handler 2 (不会执行)'); });
+      stopLog('已设置 stopImmediatePropagation，点击按钮：同元素 handler 2 不执行，父级也不触发');
+    });
+
+    // ========== 事件对象扩展属性 ==========
+    const $evtExtendOut = $('#evtExtendOut');
+    function evtExtendLog(msg) { $evtExtendOut.text($evtExtendOut.text() + msg + '\n'); }
+    
+    $('#btnOriginalEvent').on('click', function(){
+      $evtExtendOut.text('');
+      $('#evtExtendBtn').off('click.orig').on('click.orig', function(e){
+        evtExtendLog('e.originalEvent: ' + (e.originalEvent ? '原生事件对象存在' : '不存在'));
+        evtExtendLog('e.originalEvent.type: ' + (e.originalEvent ? e.originalEvent.type : 'N/A'));
+        evtExtendLog('可以通过 e.originalEvent 访问原生事件的所有属性');
+      });
+      evtExtendLog('已绑定，点击按钮查看');
+    });
+
+    $('#btnDelegateTarget').on('click', function(){
+      $evtExtendOut.text('');
+      $('#evtExtendDemo').off('click.deleg').on('click.deleg', 'button', function(e){
+        evtExtendLog('e.target: ' + e.target.tagName + ' (实际点击的元素)');
+        evtExtendLog('e.currentTarget: ' + e.currentTarget.tagName + ' (this，绑定者)');
+        evtExtendLog('e.delegateTarget: ' + e.delegateTarget.tagName + ' (委托绑定的容器)');
+        evtExtendLog('说明：委托时，delegateTarget 是容器，currentTarget 是匹配的元素');
+      });
+      evtExtendLog('已绑定委托事件，点击按钮查看');
+    });
+
+    $('#btnRelatedTarget').on('click', function(){
+      $evtExtendOut.text('');
+      $('#evtExtendDemo').off('mouseenter.rel mouseleave.rel').on('mouseenter.rel mouseleave.rel', function(e){
+        evtExtendLog('e.type: ' + e.type);
+        evtExtendLog('e.relatedTarget: ' + (e.relatedTarget ? e.relatedTarget.tagName || 'TEXT' : 'null'));
+        evtExtendLog('说明：mouseenter 从 relatedTarget 进入，mouseleave 离开到 relatedTarget');
+      });
+      evtExtendLog('已绑定，鼠标移入/移出查看');
+    });
+
+    $('#btnResult').on('click', function(){
+      $evtExtendOut.text('');
+      $('#evtExtendBtn').off('click.result').on('click.result', function(e){
+        evtExtendLog('handler 1 返回: "result1"');
+        return 'result1';
+      }).on('click.result', function(e){
+        evtExtendLog('handler 2 读取 e.result: ' + e.result);
+        evtExtendLog('e.result 是上一个 handler 的返回值');
+        return 'result2';
+      }).on('click.result', function(e){
+        evtExtendLog('handler 3 读取 e.result: ' + e.result);
+      });
+      evtExtendLog('已绑定多个 handler，点击按钮查看返回值传递');
+    });
+
+    $('#btnNamespace').on('click', function(){
+      $evtExtendOut.text('');
+      $('#evtExtendBtn').off('click.ns1 click.ns2').on('click.ns1', function(e){
+        evtExtendLog('e.namespace: ' + e.namespace);
+        evtExtendLog('e.type: ' + e.type);
+      }).on('click.ns2', function(e){
+        evtExtendLog('e.namespace: ' + e.namespace);
+      });
+      evtExtendLog('已绑定 click.ns1 和 click.ns2，点击按钮查看命名空间');
+    });
+
+    $('#btnCoordinates').on('click', function(){
+      $evtExtendOut.text('');
+      $('#evtExtendDemo').off('click.coord').on('click.coord', function(e){
+        evtExtendLog('e.pageX/Y: ' + e.pageX + ', ' + e.pageY + ' (相对文档)');
+        evtExtendLog('e.clientX/Y: ' + e.clientX + ', ' + e.clientY + ' (相对视口)');
+        evtExtendLog('e.screenX/Y: ' + e.screenX + ', ' + e.screenY + ' (相对屏幕)');
+        evtExtendLog('e.offsetX/Y: ' + (e.offsetX || 'N/A') + ', ' + (e.offsetY || 'N/A') + ' (相对元素)');
+      });
+      evtExtendLog('已绑定，点击区域查看坐标');
+    });
+
+    $('#btnCheckMethods').on('click', function(){
+      $evtExtendOut.text('');
+      $('#evtExtendBtn').off('click.check').on('click.check', function(e){
+        e.preventDefault();
+        evtExtendLog('调用 preventDefault() 后:');
+        evtExtendLog('e.isDefaultPrevented(): ' + e.isDefaultPrevented());
+        evtExtendLog('e.isPropagationStopped(): ' + e.isPropagationStopped());
+      }).on('click.check', function(e){
+        e.stopPropagation();
+        evtExtendLog('调用 stopPropagation() 后:');
+        evtExtendLog('e.isPropagationStopped(): ' + e.isPropagationStopped());
+      });
+      evtExtendLog('已绑定，点击按钮查看检查方法');
+    });
+
+    // ========== 鼠标事件补充 ==========
+    const $mouseExtendOut = $('#mouseExtendOut');
+    function mouseExtendLog(msg) { $mouseExtendOut.text($mouseExtendOut.text() + msg + '\n'); }
+    
+    $('#btnMouseOver').on('click', function(){
+      $mouseExtendOut.text('');
+      $('#mouseExtendDemo').off('mouseover.mo mouseout.mo').on('mouseover.mo', function(e){
+        mouseExtendLog('mouseover: 进入（会冒泡）');
+      }).on('mouseout.mo', function(e){
+        mouseExtendLog('mouseout: 离开（会冒泡）');
+      });
+      $('#mouseExtendDemo > div').off('mouseover.mo mouseout.mo').on('mouseover.mo', function(){
+        mouseExtendLog('  内部区域 mouseover 也会触发');
+      });
+      mouseExtendLog('已绑定 mouseover/mouseout（会冒泡），鼠标移入/移出查看');
+    });
+
+    $('#btnMouseEnter').on('click', function(){
+      $mouseExtendOut.text('');
+      $('#mouseExtendDemo').off('mouseenter.me mouseleave.me').on('mouseenter.me', function(e){
+        mouseExtendLog('mouseenter: 进入（不冒泡）');
+      }).on('mouseleave.me', function(e){
+        mouseExtendLog('mouseleave: 离开（不冒泡）');
+      });
+      $('#mouseExtendDemo > div').off('mouseenter.me mouseleave.me').on('mouseenter.me', function(){
+        mouseExtendLog('  内部区域 mouseenter 不会冒泡到父级');
+      });
+      mouseExtendLog('已绑定 mouseenter/mouseleave（不冒泡），对比差异');
+    });
+
+    $('#btnContextMenu').on('click', function(){
+      $mouseExtendOut.text('');
+      $('#mouseExtendDemo').off('contextmenu.cm').on('contextmenu.cm', function(e){
+        e.preventDefault();
+        mouseExtendLog('contextmenu: 右键菜单被阻止');
+        mouseExtendLog('e.button: ' + e.button + ' (2=右键)');
+        return false;
+      });
+      mouseExtendLog('已绑定 contextmenu，右键点击查看');
+    });
+
+    // ========== 表单事件补充 ==========
+    const $formExtendOut = $('#formExtendOut');
+    function formExtendLog(msg) { $formExtendOut.text($formExtendOut.text() + msg + '\n'); }
+    
+    $('#btnSelectEvent').on('click', function(){
+      $formExtendOut.text('');
+      $('#selectInput, #selectTextarea').off('select.sel').on('select.sel', function(e){
+        const selected = window.getSelection ? window.getSelection().toString() : 
+          (document.selection ? document.selection.createRange().text : '');
+        formExtendLog('select 事件触发: 选中文本 "' + selected + '"');
+        formExtendLog('e.target: ' + e.target.tagName);
+      });
+      formExtendLog('已绑定 select 事件，请选择输入框/文本域中的文字');
+    });
+
+    // ========== 窗口事件补充 ==========
+    const $winExtendOut = $('#winExtendOut');
+    function winExtendLog(msg) { $winExtendOut.text($winExtendOut.text() + msg + '\n'); }
+    
+    $('#btnBeforeUnload').on('click', function(){
+      $winExtendOut.text('');
+      $(window).off('beforeunload.bu').on('beforeunload.bu', function(e){
+        const msg = '确定要离开吗？';
+        e.originalEvent.returnValue = msg;
+        winExtendLog('beforeunload 已绑定，尝试刷新或关闭页面会提示');
+        return msg;
+      });
+      winExtendLog('已绑定 beforeunload（注意：现代浏览器可能不显示自定义消息）');
+    });
+
+    $('#btnErrorEvent').on('click', function(){
+      $winExtendOut.text('');
+      $('#errorImg').off('error.err').on('error.err', function(e){
+        winExtendLog('error 事件触发: 图片加载失败');
+        winExtendLog('e.target: ' + e.target.tagName);
+        winExtendLog('e.type: ' + e.type);
+      });
+      $(window).off('error.err').on('error.err', function(e){
+        winExtendLog('window error: ' + (e.message || '未知错误'));
+      });
+      winExtendLog('已绑定 error 事件，点击"触发错误"按钮');
+    });
+
+    $('#btnTriggerError').on('click', function(){
+      $('#errorImg').attr('src', 'nonexistent_' + Date.now() + '.jpg').show();
+      winExtendLog('已触发不存在的图片加载，应该触发 error 事件');
+    });
+
+    // ========== 触摸事件 ==========
+    const $touchOut = $('#touchOut');
+    function touchLog(msg) { $touchOut.text($touchOut.text() + msg + '\n'); }
+    
+    $('#btnTouchEvents').on('click', function(){
+      $touchOut.text('');
+      const $touch = $('#touchDemo');
+      $touch.off('touchstart.ts touchmove.ts touchend.ts touchcancel.ts');
+      $touch.on('touchstart.ts', function(e){
+        const touches = e.originalEvent.touches;
+        touchLog(`touchstart: ${touches.length} 个触摸点`);
+        for(let i = 0; i < touches.length; i++){
+          touchLog(`  点${i+1}: (${touches[i].clientX}, ${touches[i].clientY})`);
+        }
+      }).on('touchmove.ts', function(e){
+        e.preventDefault(); // 阻止滚动
+        const touches = e.originalEvent.touches;
+        touchLog(`touchmove: ${touches.length} 个触摸点`);
+      }).on('touchend.ts', function(e){
+        const changed = e.originalEvent.changedTouches;
+        touchLog(`touchend: ${changed.length} 个触摸点结束`);
+      }).on('touchcancel.ts', function(e){
+        touchLog('touchcancel: 触摸被取消');
+      });
+      touchLog('已绑定触摸事件，在移动设备上操作或使用 Chrome DevTools 模拟触摸');
+      touchLog('注意：e.touches/changedTouches 需要通过 e.originalEvent 访问');
+    });
+
+    // ========== on() 的 data 参数用法 ==========
+    const $onDataOut = $('#onDataOut');
+    function onDataLog(msg) { $onDataOut.text($onDataOut.text() + msg + '\n'); }
+    
+    $('#btnOnData').on('click', function(){
+      $onDataOut.text('');
+      $('#onDataBtn1').off('click.data').on('click.data', {id: 1, name: '按钮1'}, function(e){
+        onDataLog('e.data: ' + JSON.stringify(e.data));
+        onDataLog('在 handler 中通过 e.data 访问传递的数据');
+      });
+      onDataLog('已绑定 on(events, data, handler)');
+      onDataLog('点击"按钮1"查看');
+    });
+
+    $('#btnOnDataDelegate').on('click', function(){
+      $onDataOut.text('');
+      $('#onDataContainer').off('click.delegData').on('click.delegData', 'button', {type: 'delegated'}, function(e){
+        onDataLog('委托绑定 + data: ' + JSON.stringify(e.data));
+        onDataLog('e.delegateTarget: ' + e.delegateTarget.id);
+        onDataLog('e.currentTarget: ' + e.currentTarget.textContent.trim());
+      });
+      onDataLog('已绑定 on(events, selector, data, handler)');
+      onDataLog('点击容器内的按钮查看');
+    });
+
+    $('#addOnDataBtn').on('click', function(){
+      const $btn = $('<button class="onDataChild">动态按钮' + ($('#onDataContainer button').length) + '</button>');
+      $('#onDataContainer').append($btn);
+      onDataLog('已添加动态按钮（委托方式自动处理）');
+    });
+
+    $('#btnOneDelegate').on('click', function(){
+      $onDataOut.text('');
+      $('#onDataContainer').off('click.oneDeleg').one('click.oneDeleg', 'button', function(e){
+        onDataLog('one() 委托: 只触发一次');
+        onDataLog('点击按钮后，后续点击不再触发');
+      });
+      onDataLog('已绑定 one(events, selector, handler)');
+      onDataLog('点击按钮，只会触发一次');
+    });
+
+    // ========== 已废弃的方法（演示） ==========
+    const $deprecatedOut = $('#deprecatedOut');
+    function deprecatedLog(msg) { $deprecatedOut.text($deprecatedOut.text() + msg + '\n'); }
+    
+    $('#btnBindDemo').on('click', function(){
+      $deprecatedOut.text('');
+      $('#deprecatedBtn').off('click.bind').bind('click', function(){
+        deprecatedLog('bind() 已废弃，推荐使用 .on()');
+        deprecatedLog('bind("click", fn) 等价于 on("click", fn)');
+      });
+      deprecatedLog('已使用 bind()（已废弃，仅演示）');
+    });
+
+    $('#btnDelegateDemo').on('click', function(){
+      $deprecatedOut.text('');
+      $('#deprecatedDemo').off('click.delegOld').delegate('button', 'click', function(){
+        deprecatedLog('delegate() 已废弃，推荐使用 .on()');
+        deprecatedLog('delegate(selector, event, fn) 等价于 on(event, selector, fn)');
+      });
+      deprecatedLog('已使用 delegate()（已废弃，仅演示）');
+    });
+
+    $('#btnLiveDemo').on('click', function(){
+      $deprecatedOut.text('');
+      deprecatedLog('live() 已完全移除，jQuery 3.x 不再支持');
+      deprecatedLog('live() 等价于 $(document).on(event, selector, fn)');
+      deprecatedLog('推荐使用 .on() 进行事件委托');
+    });
+  </script>
+</body>
+</html>
+
+

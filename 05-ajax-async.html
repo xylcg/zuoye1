@@ -1,0 +1,1407 @@
+<!--
+教案（40 分钟）：05 Ajax 与异步
+
+【目标】
+- 熟悉 $.get/$.post/$.ajax 的使用与差异，能设置超时/中止/错误处理
+- 能使用全局 Ajax 事件管理 loading；理解 CORS 与同源要点
+- 了解与 fetch 的对比与混用策略
+
+【课前准备（2 分）】
+- 打开本文件；若无外网，准备本地 mock 接口或改为本地 JSON 文件
+
+【0–5 分｜整体图景】
+- 请求流程：发起 → pending → 成功/失败；回调：done/fail/always
+- 全局：ajaxStart/ajaxStop 控制 loading（本页已使用）
+
+【5–15 分｜轻量接口：$.get/$.post】
+- $.get(url, data?) 直接拿 JSON；链式 .done/.fail
+- 实操：点击 $.get 显示 title；讲解 JSON 结构
+- 错误处理：网络失败/404 的 fail 分支
+
+【15–25 分｜细粒度控制：$.ajax】
+- 选项：url/method/data/timeout/headers/beforeSend
+- 中止：保留 xhr 引用 → xhr.abort()
+- 实操：点击 $.ajax 拉取 posts；“中止请求”按钮演示 abort
+
+【25–32 分｜全局事件与 UX】
+- $(document).on('ajaxStart/Stop') 切换 loading class
+- 失败重试/兜底文案；空态/错误态的占位 UI
+- 练习：在 fail 分支里显示一段“请稍后重试”的提示
+
+【32–37 分｜与 fetch 的对比（简述）】
+- $.ajax：链式/全局事件/超时/自动解析；fetch：原生、Promise、需手写超时/解析
+- 混用：项目逐步迁移，可新代码用 fetch，老代码保留 $.ajax
+
+【37–40 分｜练习与复盘】
+- 练习 A：把 $.get 改为 $.ajax（method/dataType）
+- 练习 B：请求前禁用按钮，请求完成再启用
+- 复盘：入门 $.get → 进阶 $.ajax → 全局 loading → 中止与错误处理 → 与 fetch 对比
+
+【讲师脚本】
+- 06:00 展示 done/fail/always 的时序
+- 18:00 强调 abort 的使用与清理 currentXhr
+- 28:00 打开 Network 面板观察请求与中止
+- 34:00 简述 CORS 错误的常见表现与排查
+-->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>05 Ajax 与异步</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; padding: 24px; }
+    .card { border: 1px solid #d0d7de; border-radius: 8px; padding: 12px; margin: 8px 0; }
+    .muted { color:#6e7781; font-size: 14px; }
+    .loading { opacity: .6; pointer-events: none; }
+    pre { background:#0b1020; color:#d0d7de; padding:10px; border-radius:8px; overflow:auto; max-height:200px; font-size:13px; }
+    .color-demo-btn {
+      display: inline-block;
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: none;
+      cursor: pointer;
+      background: #64748b;
+      color: #fff;
+      transition: transform .2s ease;
+    }
+    .color-demo-btn:hover { transform: translateY(-1px); }
+    table.tbl { width: 100%; border-collapse: collapse; margin-top: 8px; }
+    .tbl th, .tbl td { border: 1px solid #e5e7eb; padding: 6px; font-size: 14px; }
+    .tbl th { background: #f8fafc; text-align: left; }
+    .error { color: #b42318; }
+    .success { color: #10b981; }
+    input, textarea, select { width: 100%; padding: 6px; margin: 4px 0; border: 1px solid #d0d7de; border-radius: 4px; box-sizing: border-box; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+  </style>
+</head>
+<body>
+  <h1>05 Ajax 与异步</h1>
+
+  <div class="card">
+    <p class="muted">本章要点速查</p>
+    <ul class="muted">
+      <li>轻量接口：<code>$.get()</code> / <code>$.post()</code> / <code>$.getJSON()</code> / <code>$.getScript()</code> / <code>$.load()</code> 快捷方法。</li>
+      <li>细粒度控制：<code>$.ajax(options)</code> 可配置 method、timeout、headers、contentType、processData、statusCode、context、jsonp 等。</li>
+      <li>回调链：<code>.done()</code> 成功 / <code>.fail()</code> 失败 / <code>.always()</code> 完成（无论成功失败）。</li>
+      <li>全局事件：<code>ajaxStart/ajaxStop/ajaxSuccess/ajaxError/ajaxComplete/ajaxSend</code> 用于统一 loading/错误处理。</li>
+      <li>请求中止：保存 <code>xhr</code> 引用，调用 <code>xhr.abort()</code> 中止请求。</li>
+      <li>全局配置：<code>$.ajaxSetup(options)</code> 设置所有请求的默认选项；<code>$.ajaxPrefilter()</code> 预处理所有请求。</li>
+      <li>表单序列化：<code>$(form).serialize()</code> / <code>$(form).serializeArray()</code> / <code>$.param(obj)</code>。</li>
+      <li>xhr 对象：<code>xhr.responseJSON</code> / <code>xhr.getAllResponseHeaders()</code> / <code>xhr.getResponseHeader()</code> / <code>xhr.readyState</code>。</li>
+      <li>错误处理：网络错误、404、超时、CORS 错误需要不同处理策略。</li>
+    </ul>
+    <table class="tbl">
+      <thead>
+        <tr><th>类别</th><th>API</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td rowspan="5">快捷方法</td><td>$.get(url, [data], [success], [dataType])</td><td>GET 请求</td></tr>
+        <tr><td>$.post(url, [data], [success], [dataType])</td><td>POST 请求</td></tr>
+        <tr><td>$.getJSON(url, [data], [success])</td><td>GET 请求并解析 JSON</td></tr>
+        <tr><td>$.getScript(url, [success])</td><td>动态加载并执行脚本</td></tr>
+        <tr><td>$.load(url, [data], [complete])</td><td>加载 HTML 片段到元素</td></tr>
+        <tr><td rowspan="23">$.ajax 选项</td><td>url</td><td>请求地址</td></tr>
+        <tr><td>method / type</td><td>请求方法（GET/POST/PUT/DELETE）</td></tr>
+        <tr><td>data</td><td>发送的数据（对象/字符串/FormData）</td></tr>
+        <tr><td>dataType</td><td>期望返回类型（json/jsonp/xml/text/html/script）</td></tr>
+        <tr><td>timeout</td><td>超时时间（毫秒）</td></tr>
+        <tr><td>headers</td><td>请求头（对象）</td></tr>
+        <tr><td>contentType</td><td>请求内容类型（默认 application/x-www-form-urlencoded）</td></tr>
+        <tr><td>processData</td><td>是否处理数据（默认 true，false 用于 FormData）</td></tr>
+        <tr><td>beforeSend(xhr, settings)</td><td>发送前回调</td></tr>
+        <tr><td>success(data, textStatus, xhr)</td><td>成功回调</td></tr>
+        <tr><td>error(xhr, textStatus, errorThrown)</td><td>失败回调</td></tr>
+        <tr><td>complete(xhr, textStatus)</td><td>完成回调（无论成功失败）</td></tr>
+        <tr><td>cache</td><td>是否缓存（默认 true，GET 请求）</td></tr>
+        <tr><td>async</td><td>是否异步（默认 true）</td></tr>
+        <tr><td>crossDomain</td><td>是否跨域（默认自动检测）</td></tr>
+        <tr><td>traditional</td><td>使用传统序列化方式（数组参数）</td></tr>
+        <tr><td>jsonp</td><td>JSONP 回调参数名（默认 callback）</td></tr>
+        <tr><td>jsonpCallback</td><td>JSONP 回调函数名</td></tr>
+        <tr><td>username / password</td><td>HTTP Basic Auth 认证</td></tr>
+        <tr><td>accepts</td><td>接受的内容类型（对象）</td></tr>
+        <tr><td>statusCode</td><td>状态码回调（对象，如 {404: function(){}}）</td></tr>
+        <tr><td>context</td><td>回调函数中的 this 上下文</td></tr>
+        <tr><td>xhr</td><td>自定义 XMLHttpRequest 对象</td></tr>
+        <tr><td>xhrFields</td><td>设置原生 xhr 属性（对象）</td></tr>
+        <tr><td rowspan="3">回调链</td><td>.done(data, textStatus, xhr)</td><td>成功回调</td></tr>
+        <tr><td>.fail(xhr, textStatus, errorThrown)</td><td>失败回调</td></tr>
+        <tr><td>.always(data|jqXHR, textStatus, jqXHR|errorThrown)</td><td>完成回调</td></tr>
+        <tr><td rowspan="6">全局事件</td><td>ajaxStart</td><td>第一个请求开始时触发；常用于显示全局 loading、禁用页面交互</td></tr>
+        <tr><td>ajaxStop</td><td>所有请求完成时触发；隐藏 loading、恢复按钮或其他 UI 状态</td></tr>
+        <tr><td>ajaxSend</td><td>每个请求发送前触发；集中追加 headers、附带追踪 ID、输出日志</td></tr>
+        <tr><td>ajaxSuccess</td><td>每个请求成功时触发；可统一弹出成功提示、统计成功次数</td></tr>
+        <tr><td>ajaxError</td><td>每个请求失败时触发；集中做错误提示、兜底文案或监控上报</td></tr>
+        <tr><td>ajaxComplete</td><td>每个请求完成时触发；收集耗时、清理定时器、写统一结束日志</td></tr>
+        <tr><td rowspan="8">请求控制</td><td>xhr.abort()</td><td>中止请求</td></tr>
+        <tr><td>xhr.status</td><td>HTTP 状态码</td></tr>
+        <tr><td>xhr.statusText</td><td>HTTP 状态文本</td></tr>
+        <tr><td>xhr.responseText</td><td>响应文本</td></tr>
+        <tr><td>xhr.responseJSON</td><td>解析后的 JSON 对象（需 dataType: 'json'）</td></tr>
+        <tr><td>xhr.readyState</td><td>请求状态（0-4）</td></tr>
+        <tr><td>xhr.getAllResponseHeaders()</td><td>获取所有响应头</td></tr>
+        <tr><td>xhr.getResponseHeader(name)</td><td>获取指定响应头</td></tr>
+        <tr><td rowspan="2">全局配置</td><td>$.ajaxSetup(options)</td><td>设置所有请求的默认选项</td></tr>
+        <tr><td>$.ajaxPrefilter([dataTypes], handler)</td><td>预处理所有 Ajax 请求</td></tr>
+        <tr><td rowspan="4">表单序列化</td><td>$(form).serialize()</td><td>序列化表单为查询字符串</td></tr>
+        <tr><td>$(form).serializeArray()</td><td>序列化表单为对象数组</td></tr>
+        <tr><td>$.param(obj, [traditional])</td><td>序列化对象为查询字符串</td></tr>
+        <tr><td>$.param(obj, true)</td><td>使用传统序列化方式</td></tr>
+        <tr><td rowspan="3">错误类型</td><td>timeout</td><td>超时错误</td></tr>
+        <tr><td>error</td><td>网络错误或 HTTP 错误</td></tr>
+        <tr><td>parsererror</td><td>JSON 解析错误</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <p class="muted">示例使用公共 API（如果网络受限，请替换为本地 mock）。</p>
+    <p>
+      <button id="btnGet">$.get JSON</button>
+      <button id="btnAjax">$.ajax (超时/错误)</button>
+      <button id="btnAbort">中止请求</button>
+      <button id="btnJSON">$.getJSON</button>
+      <button id="btnSetup">ajaxSetup(全局超时=3s)</button>
+    </p>
+    <div id="box"></div>
+    <pre id="log"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">$.get 详解：GET 请求、传递参数、回调链。</p>
+    <p>
+      <button id="btnGetBasic">$.get 基础</button>
+      <button id="btnGetWithData">$.get 带参数</button>
+      <button id="btnGetChain">$.get 回调链</button>
+    </p>
+    <pre id="getOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">$.post 详解：POST 请求、发送数据、表单提交。</p>
+    <p>
+      <button id="btnPostBasic">$.post 基础</button>
+      <button id="btnPostWithData">$.post 发送对象</button>
+      <button id="btnPostForm">$.post 表单数据</button>
+    </p>
+    <pre id="postOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">$.ajax 详解：完整选项配置、method、headers、beforeSend、dataType。</p>
+    <p>
+      <button id="btnAjaxGet">$.ajax GET</button>
+      <button id="btnAjaxPost">$.ajax POST</button>
+      <button id="btnAjaxHeaders">$.ajax 自定义 headers</button>
+      <button id="btnAjaxBeforeSend">$.ajax beforeSend</button>
+      <button id="btnAjaxDataType">$.ajax dataType</button>
+    </p>
+    <pre id="ajaxOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">回调链：done/fail/always 的使用和顺序。</p>
+    <div class="stage" style="min-height:80px;">
+      <button id="btnCallbackSuccess">成功回调链</button>
+      <button id="btnCallbackFail">失败回调链</button>
+      <button id="btnCallbackAlways">always 回调</button>
+    </div>
+    <pre id="callbackOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">错误处理：网络错误、404、超时、JSON 解析错误。</p>
+    <p>
+      <button id="btnError404">404 错误</button>
+      <button id="btnErrorTimeout">超时错误</button>
+      <button id="btnErrorNetwork">网络错误（无效 URL）</button>
+      <button id="btnErrorParse">JSON 解析错误</button>
+    </p>
+    <pre id="errorOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">请求中止：xhr.abort()、清理引用、中止后处理。</p>
+    <div class="stage" style="min-height:80px;">
+      <button id="btnAbortStart">开始长时间请求</button>
+      <button id="btnAbortStop">中止请求</button>
+    </div>
+    <pre id="abortOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">全局 Ajax 事件：ajaxStart/ajaxStop/ajaxSuccess/ajaxError/ajaxComplete/ajaxSend。</p>
+    <p>
+      <button id="btnGlobalEvents">绑定全局事件</button>
+      <button id="btnGlobalTest">测试请求</button>
+      <button id="btnGlobalUnbind">解绑全局事件</button>
+    </p>
+    <pre id="globalOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">$.ajaxSetup 全局配置：设置默认超时、headers、全局处理。</p>
+    <p>
+      <button id="btnSetupTimeout">设置全局超时 3000ms</button>
+      <button id="btnSetupHeaders">设置全局 headers</button>
+      <button id="btnSetupReset">重置全局配置</button>
+      <button id="btnSetupTest">测试全局配置</button>
+    </p>
+    <pre id="setupOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">$.getJSON 详解：快捷获取 JSON、链式回调。</p>
+    <p>
+      <button id="btnGetJSONBasic">$.getJSON 基础</button>
+      <button id="btnGetJSONWithData">$.getJSON 带参数</button>
+      <button id="btnGetJSONChain">$.getJSON 回调链</button>
+    </p>
+    <pre id="getjsonOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">实战：表单提交、请求前禁用按钮、完成后恢复。</p>
+    <form id="submitForm">
+      <input type="text" id="submitName" placeholder="姓名" />
+      <textarea id="submitMsg" placeholder="留言"></textarea>
+      <button type="submit" id="submitBtn">提交</button>
+    </form>
+    <pre id="submitOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">CORS 说明：跨域请求、同源策略、CORS 错误处理。</p>
+    <p>
+      <button id="btnCorsSame">同源请求（正常）</button>
+      <button id="btnCorsCross">跨域请求（服务器已开放 CORS）</button>
+      <button id="btnCorsFail">跨域请求（服务器未开放 CORS，示例失败）</button>
+    </p>
+    <pre id="corsOut"></pre>
+    <p class="muted" style="font-size:12px; margin-top:8px;">
+      说明：CORS（跨域资源共享）需要服务器设置响应头（如 Access-Control-Allow-Origin）。
+      浏览器会阻止未授权的跨域请求，jQuery 会触发 fail 回调，status 为 'error'。
+    </p>
+  </div>
+
+  <div class="card">
+    <p class="muted">与 fetch 对比：jQuery vs 原生 fetch API。</p>
+    <p>
+      <button id="btnCompareJq">jQuery $.ajax</button>
+      <button id="btnCompareFetch">原生 fetch</button>
+    </p>
+    <pre id="compareOut"></pre>
+    <p class="muted" style="font-size:12px; margin-top:8px;">
+      对比：jQuery 有链式回调、全局事件、自动 JSON 解析；fetch 是原生 Promise、需手动解析 JSON、需手动超时。
+    </p>
+  </div>
+
+  <div class="card">
+    <p class="muted">$.load() 详解：加载 HTML 片段到元素。</p>
+    <p>
+      <button id="btnLoadBasic">$.load 基础</button>
+      <button id="btnLoadFragment">$.load 加载片段</button>
+      <button id="btnLoadWithData">$.load 带参数</button>
+    </p>
+    <div id="loadTarget" style="border:1px solid #ddd; padding:10px; min-height:50px; margin-top:8px;">
+      <p class="muted">内容将加载到这里</p>
+    </div>
+    <pre id="loadOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">$.getScript() 详解：动态加载并执行脚本。</p>
+    <p>
+      <button id="btnGetScriptBasic">$.getScript 加载脚本</button>
+      <button id="btnGetScriptCallback">$.getScript 带回调</button>
+      <button id="btnColorDemo" class="color-demo-btn">彩色效果演示（等待加载插件）</button>
+    </p>
+    <pre id="getscriptOut"></pre>
+    <p class="muted" style="font-size:12px; margin-top:8px;">
+      说明：$.getScript 会加载并执行外部脚本，常用于动态加载插件或模块。
+    </p>
+  </div>
+
+  <div class="card">
+    <p class="muted">表单序列化：serialize() / serializeArray() / $.param()。</p>
+    <form id="serializeForm">
+      <input type="text" name="name" value="张三" placeholder="姓名" />
+      <input type="email" name="email" value="zhang@example.com" placeholder="邮箱" />
+      <input type="number" name="age" value="25" placeholder="年龄" />
+      <select name="city">
+        <option value="beijing" selected>北京</option>
+        <option value="shanghai">上海</option>
+      </select>
+    </form>
+    <p>
+      <button id="btnSerialize">serialize()</button>
+      <button id="btnSerializeArray">serializeArray()</button>
+      <button id="btnParam">$.param()</button>
+      <button id="btnParamTraditional">$.param() 传统方式</button>
+    </p>
+    <pre id="serializeOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">$.ajax() 扩展选项：contentType / processData / xhrFields / statusCode。</p>
+    <p>
+      <button id="btnContentType">contentType 自定义</button>
+      <button id="btnProcessData">processData false</button>
+      <button id="btnXhrFields">xhrFields 设置</button>
+      <button id="btnStatusCode">statusCode 回调</button>
+    </p>
+    <pre id="extendOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">$.ajax() 高级选项：context / traditional / jsonp / crossDomain。</p>
+    <p>
+      <button id="btnContext">context 上下文</button>
+      <button id="btnTraditional">traditional 序列化</button>
+      <button id="btnJsonp">jsonp 请求</button>
+      <button id="btnCrossDomain">crossDomain 跨域</button>
+    </p>
+    <pre id="advancedOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">xhr 对象扩展：responseJSON / getAllResponseHeaders / getResponseHeader / readyState。</p>
+    <p>
+      <button id="btnXhrResponseJSON">responseJSON</button>
+      <button id="btnXhrHeaders">getAllResponseHeaders</button>
+      <button id="btnXhrHeader">getResponseHeader</button>
+      <button id="btnXhrReadyState">readyState</button>
+    </p>
+    <pre id="xhrOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">$.ajaxPrefilter() 详解：预处理所有 Ajax 请求。</p>
+    <p>
+      <button id="btnPrefilterAdd">添加预处理器</button>
+      <button id="btnPrefilterTest">测试请求</button>
+      <button id="btnPrefilterRemove">移除预处理器</button>
+    </p>
+    <pre id="prefilterOut"></pre>
+    <p class="muted" style="font-size:12px; margin-top:8px;">
+      说明：$.ajaxPrefilter 可以在所有请求发送前统一处理，常用于添加认证、日志等。
+    </p>
+  </div>
+
+  <div class="card">
+    <p class="muted">文件上传（FormData + $.ajax）。</p>
+    <p>
+      <input type="file" id="fileInput" multiple />
+      <input type="text" id="fileNick" placeholder="昵称(可选)" />
+      <button id="btnUpload">上传文件</button>
+    </p>
+    <progress id="uploadProg" value="0" max="100" style="width:100%; height:12px;"></progress>
+    <pre id="uploadOut"></pre>
+  </div>
+
+  <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+  <script>
+    const $log = $('#log');
+    function log(...a){ $log.text($log.text() + a.join(' ') + "\n"); }
+
+    // 全局事件：loading 态
+    $(document).on('ajaxStart', function(){ $('#box').addClass('loading'); });
+    $(document).on('ajaxStop', function(){ $('#box').removeClass('loading'); });
+
+    // 示例 1：$.get 简易 JSON
+    $('#btnGet').on('click', function(){
+      $.get('https://jsonplaceholder.typicode.com/todos/1')
+        .done(function(data){
+          $('#box').html('<b>title:</b> ' + data.title);
+          log('GET ok');
+        })
+        .fail(function(){ log('GET fail'); });
+    });
+
+    // 示例 2：$.ajax 细粒度控制（超时/错误）
+    let currentXhr = null;
+    $('#btnAjax').on('click', function(){
+      if(currentXhr) { try{ currentXhr.abort(); }catch{} }
+      currentXhr = $.ajax({
+        url: 'https://jsonplaceholder.typicode.com/posts',
+        method: 'GET', timeout: 5000,
+      })
+      .done(function(list){
+        const html = list.slice(0,3).map(p => `<div><b>${p.id}</b> ${p.title}</div>`).join('');
+        $('#box').html(html);
+        log('AJAX ok');
+      })
+      .fail(function(xhr, status){ log('AJAX fail:', status); })
+      .always(function(){ currentXhr = null; });
+    });
+
+    // 中止请求
+    $('#btnAbort').on('click', function(){ if(currentXhr) { currentXhr.abort(); log('aborted'); } });
+
+    // $.getJSON 示例
+    $('#btnJSON').on('click', function(){
+      $.getJSON('https://jsonplaceholder.typicode.com/users/1')
+        .done(function(u){ $('#box').html('<div><b>name:</b> ' + u.name + '</div>'); log('getJSON ok'); })
+        .fail(function(){ log('getJSON fail'); });
+    });
+
+    // 全局设置（示例：超时 3000ms）
+    $('#btnSetup').on('click', function(){
+      $.ajaxSetup({ timeout: 3000 }); log('ajaxSetup: timeout=3000');
+    });
+
+    // ========== $.get 详解 ==========
+    const $getOut = $('#getOut');
+    function getLog(msg) { $getOut.text($getOut.text() + msg + '\n'); }
+    $('#btnGetBasic').on('click', function(){
+      $getOut.text('');
+      $.get('https://jsonplaceholder.typicode.com/todos/1')
+        .done(function(data, status, xhr){
+          getLog('$.get 成功: ' + JSON.stringify(data, null, 2));
+          getLog('status: ' + xhr.status + ' ' + xhr.statusText);
+          getLog('headers: ' + xhr.getAllResponseHeaders());
+        })
+        .fail(function(xhr, status, error){
+          getLog('$.get 失败: ' + status);
+          getLog('status: ' + xhr.status + ' ' + xhr.statusText);
+          getLog('responseText: ' + xhr.responseText);
+          getLog('headers: ' + xhr.getAllResponseHeaders());
+        });
+    });
+    $('#btnGetWithData').on('click', function(){
+      $getOut.text('');
+      $.get('https://jsonplaceholder.typicode.com/posts', { userId: 1 })
+        .done(function(data){
+          getLog(`$.get 带参数成功，返回 ${data.length} 条记录`);
+          getLog('第一条: ' + JSON.stringify(data[0], null, 2));
+        });
+    });
+    $('#btnGetChain').on('click', function(){
+      $getOut.text('');
+      $.get('https://jsonplaceholder.typicode.com/todos/1')
+        .done(function(data){
+          getLog('done: 获取成功');
+          return $.get('https://jsonplaceholder.typicode.com/users/' + data.userId);
+        })
+        .done(function(user){
+          getLog('done 链式: 获取用户 ' + user.name);
+        })
+        .fail(function(xhr, status){
+          getLog('fail: ' + status);
+        })
+        .always(function(){
+          getLog('always: 请求完成（无论成功失败）');
+        });
+    });
+
+    // ========== $.post 详解 ==========
+    const $postOut = $('#postOut');
+    function postLog(msg) { $postOut.text($postOut.text() + msg + '\n'); }
+    $('#btnPostBasic').on('click', function(){
+      $postOut.text('');
+      $.post('https://jsonplaceholder.typicode.com/posts', {
+        title: '测试标题',
+        body: '测试内容',
+        userId: 1
+      })
+        .done(function(data){
+          postLog('$.post 成功: ' + JSON.stringify(data, null, 2));
+        })
+        .fail(function(xhr, status){
+          postLog('$.post 失败: ' + status);
+        });
+    });
+    $('#btnPostWithData').on('click', function(){
+      $postOut.text('');
+      const postData = {
+        title: 'foo',
+        body: 'bar',
+        userId: 1
+      };
+      $.post('https://jsonplaceholder.typicode.com/posts', postData)
+        .done(function(data){
+          postLog('发送对象数据成功，返回 ID: ' + data.id);
+        });
+    });
+    $('#btnPostForm').on('click', function(){
+      $postOut.text('');
+      // 模拟表单数据
+      const formData = new FormData();
+      formData.append('title', '表单标题');
+      formData.append('body', '表单内容');
+      $.ajax({
+        url: 'https://jsonplaceholder.typicode.com/posts',
+        method: 'POST',
+        data: formData,
+        processData: false,
+        contentType: false
+      })
+        .done(function(data){
+          postLog('发送 FormData 成功');
+        });
+    });
+
+    // ========== $.ajax 详解 ==========
+    const $ajaxOut = $('#ajaxOut');
+    function ajaxLog(msg) { $ajaxOut.text($ajaxOut.text() + msg + '\n'); }
+    $('#btnAjaxGet').on('click', function(){
+      $ajaxOut.text('');
+      $.ajax({
+        url: 'https://jsonplaceholder.typicode.com/todos/1',
+        method: 'GET',
+        dataType: 'json'
+      })
+        .done(function(data){
+          ajaxLog('$.ajax GET 成功: ' + data.title);
+        });
+    });
+    $('#btnAjaxPost').on('click', function(){
+      $ajaxOut.text('');
+      $.ajax({
+        url: 'https://jsonplaceholder.typicode.com/posts',
+        method: 'POST',
+        data: {
+          title: 'foo',
+          body: 'bar',
+          userId: 1
+        },
+        dataType: 'json'
+      })
+        .done(function(data){
+          ajaxLog('$.ajax POST 成功，ID: ' + data.id);
+        });
+    });
+    $('#btnAjaxHeaders').on('click', function(){
+      $ajaxOut.text('');
+      $.ajax({
+        url: 'https://jsonplaceholder.typicode.com/todos/1',
+        method: 'GET',
+        headers: {
+          'X-Custom-Header': 'custom-value',
+          'Authorization': 'Bearer token123'
+        }
+      })
+        .done(function(data){
+          ajaxLog('$.ajax 自定义 headers 成功');
+        });
+    });
+    $('#btnAjaxBeforeSend').on('click', function(){
+      $ajaxOut.text('');
+      $.ajax({
+        url: 'https://jsonplaceholder.typicode.com/todos/1',
+        method: 'GET',
+        beforeSend: function(xhr, settings){
+          ajaxLog('beforeSend: 请求发送前执行');
+          ajaxLog('URL: ' + settings.url);
+          // 可以修改 headers 或取消请求（return false）
+        }
+      })
+        .done(function(data){
+          ajaxLog('请求成功');
+        });
+    });
+    $('#btnAjaxDataType').on('click', function(){
+      $ajaxOut.text('');
+      ajaxLog('dataType: json（自动解析 JSON）');
+      $.ajax({
+        url: 'https://jsonplaceholder.typicode.com/todos/1',
+        method: 'GET',
+        dataType: 'json' // json/jsonp/xml/text/html/script
+      })
+        .done(function(data){
+          ajaxLog('返回类型: ' + typeof data);
+          ajaxLog('已自动解析为对象');
+        });
+    });
+
+    // ========== 回调链详解 ==========
+    const $callbackOut = $('#callbackOut');
+    function callbackLog(msg) { $callbackOut.text($callbackOut.text() + msg + '\n'); }
+    $('#btnCallbackSuccess').on('click', function(){
+      $callbackOut.text('');
+      $.get('https://jsonplaceholder.typicode.com/todos/1')
+        .done(function(data){
+          callbackLog('1. done 回调执行（成功）');
+        })
+        .fail(function(){
+          callbackLog('1. fail 回调执行（失败）');
+        })
+        .always(function(){
+          callbackLog('2. always 回调执行（无论成功失败）');
+        });
+    });
+    $('#btnCallbackFail').on('click', function(){
+      $callbackOut.text('');
+      $.get('https://invalid-url-12345.com/api')
+        .done(function(){
+          callbackLog('done 回调（不会执行）');
+        })
+        .fail(function(xhr, status, error){
+          callbackLog('1. fail 回调执行（失败）');
+          callbackLog('状态: ' + status + ', 错误: ' + error);
+        })
+        .always(function(){
+          callbackLog('2. always 回调执行（无论成功失败）');
+        });
+    });
+    $('#btnCallbackAlways').on('click', function(){
+      $callbackOut.text('');
+      callbackLog('always 在所有 done/fail 之后执行');
+      $.get('https://jsonplaceholder.typicode.com/todos/1')
+        .always(function(data, textStatus, xhr){
+          callbackLog('always: textStatus=' + textStatus);
+          callbackLog('可用于清理资源、重置状态等');
+        });
+    });
+
+    // ========== 错误处理详解 ==========
+    const $errorOut = $('#errorOut');
+    function errorLog(msg) { $errorOut.text($errorOut.text() + msg + '\n'); }
+    $('#btnError404').on('click', function(){
+      $errorOut.text('');
+      $.get('https://jsonplaceholder.typicode.com/posts/99999')
+        .done(function(){
+          errorLog('成功（不会执行）');
+        })
+        .fail(function(xhr, status, error){
+          errorLog('404 错误: ' + status);
+          errorLog('状态码: ' + xhr.status);
+          errorLog('响应: ' + xhr.responseText.substring(0, 100));
+        });
+    });
+    $('#btnErrorTimeout').on('click', function(){
+      $errorOut.text('');
+      $.ajax({
+        url: 'https://jsonplaceholder.typicode.com/todos/1',
+        timeout: 100 // 100ms 超时（会失败）
+      })
+        .done(function(){
+          errorLog('成功（不会执行）');
+        })
+        .fail(function(xhr, status, error){
+          errorLog('超时错误: ' + status);
+          errorLog('textStatus: ' + status);
+        });
+    });
+    $('#btnErrorNetwork').on('click', function(){
+      $errorOut.text('');
+      $.get('https://invalid-domain-12345-xyz.com/api')
+        .done(function(){
+          errorLog('成功（不会执行）');
+        })
+        .fail(function(xhr, status, error){
+          errorLog('网络错误: ' + status);
+          errorLog('可能是 DNS 解析失败、连接超时等');
+        });
+    });
+    $('#btnErrorParse').on('click', function(){
+      $errorOut.text('');
+      // 模拟返回非 JSON 数据
+      $.ajax({
+        url: 'https://www.example.com', // 返回 HTML
+        dataType: 'json' // 期望 JSON
+      })
+        .done(function(){
+          errorLog('成功（不会执行）');
+        })
+        .fail(function(xhr, status, error){
+          errorLog('解析错误: ' + status);
+          errorLog('当 dataType 为 json 但返回非 JSON 时会触发 parsererror');
+        });
+    });
+
+    // ========== 请求中止详解 ==========
+    let abortXhr = null;
+    const $abortOut = $('#abortOut');
+    function abortLog(msg) { $abortOut.text($abortOut.text() + msg + '\n'); }
+    $('#btnAbortStart').on('click', function(){
+      $abortOut.text('');
+      if(abortXhr) {
+        try { abortXhr.abort(); } catch(e) {}
+      }
+      abortLog('开始长时间请求...');
+      abortXhr = $.ajax({
+        url: 'https://httpbin.org/delay/5',
+        timeout: 30000 // 30秒超时
+      })
+        .done(function(){
+          abortLog('请求完成');
+          abortXhr = null;
+        })
+        .fail(function(xhr, status, error){
+          abortLog('请求失败或中止: ' + status);
+          abortXhr = null;
+        })
+        .always(function(){
+          abortLog('always 回调执行');
+        });
+    });
+    $('#btnAbortStop').on('click', function(){
+      if(abortXhr) {
+        abortXhr.abort();
+        abortLog('已中止请求');
+        abortXhr = null;
+      } else {
+        abortLog('没有进行中的请求');
+      }
+    });
+
+    // ========== 全局 Ajax 事件详解 ==========
+    const $globalOut = $('#globalOut');
+    function globalLog(msg) { $globalOut.text($globalOut.text() + msg + '\n'); }
+    let globalEventsBound = false;
+    $('#btnGlobalEvents').on('click', function(){
+      if(globalEventsBound) {
+        globalLog('全局事件已绑定');
+        return;
+      }
+      $globalOut.text('');
+      $(document)
+        .on('ajaxStart', function(){
+          globalLog('ajaxStart: 第一个请求开始（显示 loading）');
+        })
+        .on('ajaxStop', function(){
+          globalLog('ajaxStop: 所有请求完成（隐藏 loading）');
+        })
+        .on('ajaxSend', function(e, xhr, settings){
+          globalLog('ajaxSend: 请求发送 ' + settings.url);
+        })
+        .on('ajaxSuccess', function(e, xhr, settings){
+          globalLog('ajaxSuccess: 请求成功 ' + xhr.status);
+        })
+        .on('ajaxError', function(e, xhr, settings, error){
+          globalLog('ajaxError: 请求失败 ' + error);
+        })
+        .on('ajaxComplete', function(e, xhr, settings){
+          globalLog('ajaxComplete: 请求完成（无论成功失败）');
+        });
+      globalEventsBound = true;
+      globalLog('全局事件已绑定');
+    });
+    $('#btnGlobalTest').on('click', function(){
+      $.get('https://jsonplaceholder.typicode.com/todos/1')
+        .done(function(){
+          globalLog('测试请求成功');
+        });
+    });
+    $('#btnGlobalUnbind').on('click', function(){
+      $(document).off('ajaxStart ajaxStop ajaxSend ajaxSuccess ajaxError ajaxComplete');
+      globalEventsBound = false;
+      globalLog('全局事件已解绑');
+    });
+
+    // ========== $.ajaxSetup 详解 ==========
+    const $setupOut = $('#setupOut');
+    function setupLog(msg) { $setupOut.text($setupOut.text() + msg + '\n'); }
+    $('#btnSetupTimeout').on('click', function(){
+      $.ajaxSetup({ timeout: 3000 });
+      setupLog('设置全局超时: 3000ms');
+      setupLog('之后所有请求默认超时 3 秒');
+    });
+    $('#btnSetupHeaders').on('click', function(){
+      $.ajaxSetup({
+        headers: {
+          'X-Requested-With': 'XMLHttpRequest',
+          'X-Custom': 'global-header'
+        }
+      });
+      setupLog('设置全局 headers');
+      setupLog('之后所有请求会带上这些 headers');
+    });
+    $('#btnSetupReset').on('click', function(){
+      $.ajaxSetup({
+        timeout: 0,
+        headers: {}
+      });
+      setupLog('重置全局配置');
+    });
+    $('#btnSetupTest').on('click', function(){
+      $setupOut.text('');
+      setupLog('测试全局配置生效');
+      $.get('https://jsonplaceholder.typicode.com/todos/1')
+        .done(function(){
+          setupLog('请求成功（使用全局配置）');
+        });
+    });
+
+    // ========== $.getJSON 详解 ==========
+    const $getjsonOut = $('#getjsonOut');
+    function getjsonLog(msg) { $getjsonOut.text($getjsonOut.text() + msg + '\n'); }
+    $('#btnGetJSONBasic').on('click', function(){
+      $getjsonOut.text('');
+      $.getJSON('https://jsonplaceholder.typicode.com/users/1')
+        .done(function(user){
+          getjsonLog('$.getJSON 成功: ' + user.name);
+          getjsonLog('自动解析为 JSON 对象');
+        })
+        .fail(function(){
+          getjsonLog('$.getJSON 失败');
+        });
+    });
+    $('#btnGetJSONWithData').on('click', function(){
+      $getjsonOut.text('');
+      $.getJSON('https://jsonplaceholder.typicode.com/posts', { userId: 1 })
+        .done(function(posts){
+          getjsonLog('$.getJSON 带参数成功，返回 ' + posts.length + ' 条');
+        });
+    });
+    $('#btnGetJSONChain').on('click', function(){
+      $getjsonOut.text('');
+      $.getJSON('https://jsonplaceholder.typicode.com/todos/1')
+        .done(function(todo){
+          getjsonLog('第一个请求成功: ' + todo.title);
+          return $.getJSON('https://jsonplaceholder.typicode.com/users/' + todo.userId);
+        })
+        .done(function(user){
+          getjsonLog('链式请求成功: ' + user.name);
+        });
+    });
+
+    // ========== 表单提交实战 ==========
+    const $submitOut = $('#submitOut');
+    function submitLog(msg) { $submitOut.text($submitOut.text() + msg + '\n'); }
+    $('#submitForm').on('submit', function(e){
+      e.preventDefault();
+      $submitOut.text('');
+      const name = $('#submitName').val();
+      const msg = $('#submitMsg').val();
+      if(!name || !msg) {
+        submitLog('请填写姓名和留言');
+        return;
+      }
+      const $btn = $('#submitBtn');
+      $btn.prop('disabled', true).text('提交中...');
+      submitLog('提交中...');
+      $.post('http://localhost:3000/api/submit', {
+        title: name,
+        body: msg,
+        userId: 1
+      })
+        .done(function(data){
+          submitLog('提交成功，ID: ' + data.type);
+          submitLog('提交成功，ID: ' + data.ok);
+          submitLog('提交成功，ID: ' + data.received.title);
+          submitLog('提交成功，ID: ' + data.received.body);
+          submitLog('提交成功，ID: ' + data.received.userId);
+
+
+          $('#submitName, #submitMsg').val('');
+        })
+        .fail(function(xhr, status){
+          submitLog('提交失败: ' + status);
+        })
+        .always(function(){
+          $btn.prop('disabled', false).text('提交');
+          submitLog('请求完成，按钮恢复');
+        });
+    });
+
+    // ========== CORS 说明 ==========
+    const $corsOut = $('#corsOut');
+    function corsLog(msg) { $corsOut.text($corsOut.text() + msg + '\n'); }
+    $('#btnCorsSame').on('click', function(){
+      $corsOut.text('');
+      corsLog('同源请求（协议/域名/端口相同）');
+      // 这里使用 jsonplaceholder，实际上也是跨域，但该 API 支持 CORS
+      // 本代码在本地的file://路径下打开，而提交的请求是jsonpalceholder这个域名。
+      $.get('https://jsonplaceholder.typicode.com/todos/1')
+        .done(function(){
+          corsLog('同源请求成功');
+        })
+        .fail(function(xhr, status){
+          corsLog('请求失败: ' + status);
+        });
+    });
+    $('#btnCorsCross').on('click', function(){
+      $corsOut.text('');
+      corsLog('跨域请求（不同源）');
+      corsLog('如果服务器未设置 CORS headers，浏览器会阻止请求');
+      // 这个 API 支持 CORS，所以会成功
+      $.get('https://jsonplaceholder.typicode.com/posts')
+        .done(function(data){
+          corsLog('跨域请求成功（服务器支持 CORS）');
+        })
+        .fail(function(xhr, status){
+          corsLog('跨域请求失败: ' + status);
+          corsLog('可能是 CORS 错误（浏览器控制台会有详细错误）');
+        });
+    });
+    $('#btnCorsFail').on('click', function(){
+      $corsOut.text('');
+      const url = 'https://example.com/';
+      corsLog('跨域请求（不同源，目标未开放 CORS）');
+      corsLog('请求地址: ' + url);
+      corsLog('预期结果：浏览器因未发现 Access-Control-Allow-Origin 响应头而拦截');
+      $.ajax({
+        url,
+        method: 'GET',
+        timeout: 8000
+      })
+        .done(function(){
+          corsLog('意外成功：目标服务器可能已配置 CORS。');
+        })
+        .fail(function(xhr, status, error){
+          corsLog('跨域请求失败: ' + status);
+          corsLog('xhr.status: ' + xhr.status + '（CORS 失败时通常为 0）');
+          corsLog('错误信息: ' + (error || '浏览器已阻止访问，详见控制台'));
+          corsLog('提示：此类失败可在 fail 回调里做兜底提示或重试策略。');
+        });
+    });
+
+    // ========== 与 fetch 对比 ==========
+    const $compareOut = $('#compareOut');
+    function compareLog(msg) { $compareOut.text($compareOut.text() + msg + '\n'); }
+    $('#btnCompareJq').on('click', function(){
+      $compareOut.text('');
+      compareLog('jQuery $.ajax:');
+      const start = Date.now();
+      $.ajax({
+        url: 'https://jsonplaceholder.typicode.com/todos/1',
+        method: 'GET',
+        dataType: 'json'
+      })
+        .done(function(data){
+          compareLog('✅ 链式回调 .done()');
+          compareLog('✅ 自动解析 JSON');
+          compareLog('✅ 有全局事件');
+          compareLog('✅ 内置超时处理');
+          compareLog('耗时: ' + (Date.now() - start) + 'ms');
+        });
+    });
+    $('#btnCompareFetch').on('click', function(){
+      $compareOut.text('');
+      compareLog('原生 fetch:');
+      const start = Date.now();
+      fetch('https://jsonplaceholder.typicode.com/todos/1')
+        .then(function(response){
+          if(!response.ok) throw new Error('HTTP ' + response.status);
+          return response.json(); // 需手动解析
+        })
+        .then(function(data){
+          compareLog('✅ 原生 Promise');
+          compareLog('✅ 需要手动 .json() 解析');
+          compareLog('❌ 无全局事件');
+          compareLog('❌ 需手动实现超时');
+          compareLog('耗时: ' + (Date.now() - start) + 'ms');
+        })
+        .catch(function(error){
+          compareLog('错误: ' + error.message);
+        });
+    });
+
+    // ========== $.load() 详解 ==========
+    const $loadOut = $('#loadOut');
+    function loadLog(msg) { $loadOut.text($loadOut.text() + msg + '\n'); }
+    $('#btnLoadBasic').on('click', function(){
+      $loadOut.text('');
+      $('#loadTarget').load('https://jsonplaceholder.typicode.com/posts/1', function(responseText, status, xhr){
+        loadLog('$.load 完成');
+        loadLog('状态: ' + status);
+        loadLog('注意：$.load 会将 HTML 插入到元素中，但这里返回的是 JSON，所以显示为文本');
+      });
+    });
+    $('#btnLoadFragment').on('click', function(){
+      $loadOut.text('');
+      // 注意：$.load 受同源策略限制，示例使用支持 CORS 的 httpbin HTML 页面
+      const url = 'https://httpbin.org/html';
+      loadLog('请求并插入远程 HTML：' + url);
+      $('#loadTarget').load(url, function(response, status, xhr){
+        if (status === 'success') {
+          loadLog('加载成功，已将返回的 HTML 填充到 #loadTarget');
+          loadLog('示例：$("#loadTarget").load("page.html #content") 可只取某个片段');
+        } else {
+          loadLog('加载失败: ' + status);
+          loadLog('xhr.status: ' + (xhr ? xhr.status : '未知'));
+          loadLog('提示：需确保目标服务器允许跨域访问并返回 HTML');
+        }
+      });
+    });
+    $('#btnLoadWithData').on('click', function(){
+      $loadOut.text('');
+      $('#loadTarget').load('https://jsonplaceholder.typicode.com/posts/1', { userId: 1 }, function(responseText, status){
+        loadLog('$.load 带参数完成');
+        loadLog('参数会作为 POST 数据发送');
+      });
+    });
+
+    // ========== $.getScript() 详解 ==========
+    const $getscriptOut = $('#getscriptOut');
+    function getscriptLog(msg) { $getscriptOut.text($getscriptOut.text() + msg + '\n'); }
+    $('#btnGetScriptBasic').on('click', function(){
+      $getscriptOut.text('');
+      // 注意：$.getScript 会自动创建 <script> 元素，因此可加载跨域 CDN 脚本
+      const cdnUrl = 'https://code.jquery.com/color/jquery.color-2.2.0.min.js';
+      getscriptLog('动态加载 jQuery Color 插件：' + cdnUrl);
+      getscriptLog('脚本加载后会自动执行（无需手写 <script> 标签）');
+      $.getScript(cdnUrl)
+        .done(function(){
+          getscriptLog('脚本加载成功，可直接使用 $.Color 等扩展 API');
+          const blend = $.Color('#3498db').transition('#e74c3c', 0.5).toHexString();
+          getscriptLog('示例：$.Color("#3498db").transition("#e74c3c", 0.5) => ' + blend);
+          const $demoBtn = $('#btnColorDemo');
+          $demoBtn.text('彩色效果演示（插件已加载）');
+          $demoBtn.stop(true).css({ backgroundColor: '#3498db', color: '#fff' })
+            .animate({ backgroundColor: '#e74c3c', color: '#fff' }, 600)
+            .delay(200)
+            .animate({ backgroundColor: '#2dd4bf', color: '#0f172a' }, 600)
+            .delay(200)
+            .animate({ backgroundColor: '#3498db', color: '#fff' }, 600);
+          getscriptLog('按钮动画：#3498db → #e74c3c → #2dd4bf');
+        })
+        .fail(function(_, status, error){
+          getscriptLog('脚本加载失败（可能因为网络或 CDN 被阻止）');
+          getscriptLog('状态: ' + status + '，错误: ' + (error || '未知'));
+          $('#btnColorDemo').text('彩色效果演示（加载失败，请重试）');
+        });
+    });
+    $('#btnGetScriptCallback').on('click', function(){
+      $getscriptOut.text('');
+      $.getScript('data:text/javascript;base64,KGZ1bmN0aW9uKCl7Y29uc29sZS5sb2coJ0NhbGxiYWNrIHNjcmlwdCcpO30pKCk7')
+        .done(function(script, textStatus){
+          getscriptLog('$.getScript 回调执行');
+          getscriptLog('textStatus: ' + textStatus);
+          getscriptLog('可以在回调中执行依赖脚本的代码');
+        });
+    });
+
+    // ========== 表单序列化详解 ==========
+    const $serializeOut = $('#serializeOut');
+    function serializeLog(msg) { $serializeOut.text($serializeOut.text() + msg + '\n'); }
+    $('#btnSerialize').on('click', function(){
+      $serializeOut.text('');
+      const serialized = $('#serializeForm').serialize();
+      serializeLog('serialize() 结果:');
+      serializeLog(serialized);
+      serializeLog('格式: name=value&name2=value2');
+    });
+    $('#btnSerializeArray').on('click', function(){
+      $serializeOut.text('');
+      const array = $('#serializeForm').serializeArray();
+      serializeLog('serializeArray() 结果:');
+      serializeLog(JSON.stringify(array, null, 2));
+      serializeLog('格式: [{name: "name", value: "value"}, ...]');
+    });
+    $('#btnParam').on('click', function(){
+      $serializeOut.text('');
+      const obj = {
+        name: '张三',
+        age: 25,
+        hobbies: ['reading', 'coding']
+      };
+      const param = $.param(obj);
+      serializeLog('$.param() 结果:');
+      serializeLog(param);
+      serializeLog('数组会被序列化为: hobbies[]=reading&hobbies[]=coding');
+    });
+    $('#btnParamTraditional').on('click', function(){
+      $serializeOut.text('');
+      const obj = {
+        name: '张三',
+        hobbies: ['reading', 'coding']
+      };
+      const paramTraditional = $.param(obj, true);
+      serializeLog('$.param(obj, true) 传统方式:');
+      serializeLog(paramTraditional);
+      serializeLog('数组会被序列化为: hobbies=reading&hobbies=coding（不带[]）');
+    });
+
+    // ========== $.ajax() 扩展选项详解 ==========
+    const $extendOut = $('#extendOut');
+    function extendLog(msg) { $extendOut.text($extendOut.text() + msg + '\n'); }
+    $('#btnContentType').on('click', function(){
+      $extendOut.text('');
+      $.ajax({
+        url: 'https://jsonplaceholder.typicode.com/posts',
+        method: 'POST',
+        contentType: 'application/json',
+        data: JSON.stringify({ title: 'foo', body: 'bar', userId: 1 }),
+        dataType: 'json'
+      })
+        .done(function(data){
+          extendLog('contentType: application/json');
+          extendLog('发送 JSON 字符串，需要手动 JSON.stringify()');
+          extendLog('成功，ID: ' + data.id);
+        });
+    });
+    $('#btnProcessData').on('click', function(){
+      $extendOut.text('');
+      const formData = new FormData();
+      formData.append('title', 'foo');
+      formData.append('body', 'bar');
+      $.ajax({
+        url: 'https://jsonplaceholder.typicode.com/posts',
+        method: 'POST',
+        data: formData,
+        processData: false, // 不处理 FormData
+        contentType: false // 让浏览器自动设置 Content-Type（包含 boundary）
+      })
+        .done(function(data){
+          extendLog('processData: false');
+          extendLog('用于发送 FormData 或 Blob 等原生对象');
+          extendLog('成功，ID: ' + data.id);
+        });
+    });
+    $('#btnXhrFields').on('click', function(){
+      $extendOut.text('');
+      $.ajax({
+        url: 'https://jsonplaceholder.typicode.com/todos/1',
+        method: 'GET',
+        xhrFields: {
+          withCredentials: true // 跨域请求时发送 cookies
+        }
+      })
+        .done(function(data){
+          extendLog('xhrFields: { withCredentials: true }');
+          extendLog('设置原生 xhr 属性');
+          extendLog('成功');
+        });
+    });
+    $('#btnStatusCode').on('click', function(){
+      $extendOut.text('');
+      $.ajax({
+        url: 'https://jsonplaceholder.typicode.com/todos/1',
+        method: 'GET',
+        statusCode: {
+          200: function(){
+            extendLog('statusCode 200: 成功回调');
+          },
+          404: function(){
+            extendLog('statusCode 404: 未找到');
+          },
+          500: function(){
+            extendLog('statusCode 500: 服务器错误');
+          }
+        }
+      })
+        .done(function(data){
+          extendLog('请求成功，statusCode 200 回调已执行');
+        });
+    });
+
+    // ========== $.ajax() 高级选项详解 ==========
+//     context：把回调里的 this 指向你指定的对象。例如想在 done() 里直接写 this.status = ...，就可把 context 设为那个对象，便于模块化封装。
+// traditional：改回旧版 jQuery 的参数序列化方式，用于兼容只接受 ids=1&ids=2 这种格式的老接口；默认会生成 ids[]=1&ids[]=2。
+// jsonp / jsonpCallback：在没有 CORS 支持时，早期会用 JSONP 绕过跨域。设置后 jQuery 会自动在 URL 上拼回调参数并处理响应。
+// crossDomain：显式告诉 jQuery 这是跨域请求，可与 CORS 相关逻辑配合使用（现代浏览器会自动识别，但这里演示了写法）。
+    const $advancedOut = $('#advancedOut');
+    function advancedLog(msg) { $advancedOut.text($advancedOut.text() + msg + '\n'); }
+    $('#btnContext').on('click', function(){
+      $advancedOut.text('');
+      const contextObj = { name: '上下文对象' };
+      $.ajax({
+        url: 'https://jsonplaceholder.typicode.com/todos/1',
+        method: 'GET',
+        context: contextObj,
+        success: function(data){
+          advancedLog('context: 设置回调中的 this');
+          advancedLog('this.name: ' + this.name);
+          advancedLog('成功');
+        }
+      });
+    });
+    $('#btnTraditional').on('click', function(){
+      $advancedOut.text('');
+      const data = {
+        name: 'test',
+        items: ['a', 'b', 'c']
+      };
+      advancedLog('traditional: false（默认）');
+      advancedLog('$.param(data): ' + $.param(data));
+      advancedLog('traditional: true');
+      advancedLog('$.param(data, true): ' + $.param(data, true));
+      advancedLog('传统方式用于兼容旧服务器');
+    });
+    $('#btnJsonp').on('click', function(){
+      $advancedOut.text('');
+      advancedLog('jsonp: 用于跨域请求（JSONP）');
+      advancedLog('需要服务器支持 JSONP 回调');
+      // 注意：jsonplaceholder 不支持 JSONP，这里仅演示配置
+      $.ajax({
+        url: 'https://jsonplaceholder.typicode.com/todos/1',
+        dataType: 'jsonp',
+        jsonp: 'callback', // 回调参数名
+        jsonpCallback: 'handleJsonp' // 回调函数名
+      })
+        .fail(function(xhr, status){
+          advancedLog('JSONP 请求失败（服务器不支持 JSONP）');
+          advancedLog('status: ' + status);
+        });
+    });
+    $('#btnCrossDomain').on('click', function(){
+      $advancedOut.text('');
+      $.ajax({
+        url: 'https://jsonplaceholder.typicode.com/todos/1',
+        method: 'GET',
+        crossDomain: true, // 明确指定跨域
+        dataType: 'json'
+      })
+        .done(function(data){
+          advancedLog('crossDomain: true');
+          advancedLog('明确指定为跨域请求');
+          advancedLog('成功');
+        });
+    });
+
+    // ========== xhr 对象扩展详解，演示如何通过 jqXHR（jQuery 返回的 xhr 包装对象）读取额外信息。四个按钮分别展示：
+//=======xhr.responseJSON：直接拿解析好的 JSON。
+//xhr.getAllResponseHeaders()：查看服务器返回的所有响应头。
+//xhr.getResponseHeader('Content-Type')：读取指定响应头。
+//xhr.readyState：理解 xhr 的 0–4 阶段，并在请求结束后输出当前状态。
+// ==========
+    const $xhrOut = $('#xhrOut');
+    function xhrLog(msg) { $xhrOut.text($xhrOut.text() + msg + '\n'); }
+    $('#btnXhrResponseJSON').on('click', function(){
+      $xhrOut.text('');
+      $.ajax({
+        url: 'https://jsonplaceholder.typicode.com/todos/1',
+        method: 'GET',
+        dataType: 'json'
+      })
+        .done(function(data, textStatus, xhr){
+          xhrLog('xhr.responseJSON: 解析后的 JSON 对象');
+          xhrLog('xhr.responseJSON: ' + JSON.stringify(xhr.responseJSON, null, 2));
+          xhrLog('等同于 success 回调的第一个参数');
+        });
+    });
+    $('#btnXhrHeaders').on('click', function(){
+      $xhrOut.text('');
+      $.ajax({
+        url: 'https://jsonplaceholder.typicode.com/todos/1',
+        method: 'GET'
+      })
+        .done(function(data, textStatus, xhr){
+          const headers = xhr.getAllResponseHeaders();
+          xhrLog('xhr.getAllResponseHeaders():');
+          xhrLog(headers || '无响应头（可能跨域限制）');
+        });
+    });
+    $('#btnXhrHeader').on('click', function(){
+      $xhrOut.text('');
+      $.ajax({
+        url: 'https://jsonplaceholder.typicode.com/todos/1',
+        method: 'GET'
+      })
+        .done(function(data, textStatus, xhr){
+          const contentType = xhr.getResponseHeader('Content-Type');
+          xhrLog('xhr.getResponseHeader("Content-Type"):');
+          xhrLog(contentType || '无法获取（可能跨域限制）');
+        });
+    });
+    $('#btnXhrReadyState').on('click', function(){
+      $xhrOut.text('');
+      const xhr = $.ajax({
+        url: 'https://jsonplaceholder.typicode.com/todos/1',
+        method: 'GET'
+      });
+      xhrLog('xhr.readyState: 请求状态');
+      xhrLog('0: UNSENT（未发送）');
+      xhrLog('1: OPENED（已打开）');
+      xhrLog('2: HEADERS_RECEIVED（已接收响应头）');
+      xhrLog('3: LOADING（加载中）');
+      xhrLog('4: DONE（完成）');
+      xhr.done(function(data, textStatus, xhr){
+        xhrLog('当前 readyState: ' + xhr.readyState + ' (DONE)');
+      });
+    });
+
+    // ========== $.ajaxPrefilter() 详解 ==========
+//     $.ajaxPrefilter() 就像给所有 jQuery Ajax 请求加一个“出发前的集中检查站”。你可以在这里统一改写或补充请求参数，常见用途包括：
+// 统一加认证头 / Token：例如读取本地存的 authToken，在每次请求前自动把 Authorization 加上。
+// 追加公共参数：给所有请求统一拼上 lang=zh-CN、env=prod 这类查询参数或 body 字段。
+// 请求日志 / 调试开关：在发送前集中打印 URL、方法、数据，方便调试或埋点。
+// 按条件重写请求：比如把所有旧的 /api/v1/... 改写成新的 /api/v2/...。
+// 统一兜底策略：遇到跨域、特定路径或 method 时，自动切换到 mock 数据或加上自定义处理逻辑。
+// 也就是说，有了预处理器后，不用在每个 $.ajax() 里重复写这些公共逻辑，减少冗余，方便维护整个项目的请求策略。
+//和全结局ajax一样，都是为页面中存在多个ajax服务，进行统一处理用的。
+    const $prefilterOut = $('#prefilterOut');
+    function prefilterLog(msg) { $prefilterOut.text($prefilterOut.text() + msg + '\n'); }
+    let prefilterAdded = false;
+    $('#btnPrefilterAdd').on('click', function(){
+      if(prefilterAdded) {
+        prefilterLog('预处理器已添加');
+        return;
+      }
+      $prefilterOut.text('');
+      $.ajaxPrefilter(function(options, originalOptions, jqXHR){
+        prefilterLog('预处理器执行: ' + options.url);
+        // 可以修改 options
+        if(!options.headers) options.headers = {};
+        options.headers['X-Custom-Prefilter'] = 'prefilter-value';
+        prefilterLog('已添加自定义 header');
+      });
+      prefilterAdded = true;
+      prefilterLog('预处理器已添加');
+      prefilterLog('之后所有 Ajax 请求都会经过此预处理器');
+    });
+    $('#btnPrefilterTest').on('click', function(){
+      $prefilterOut.text('');
+      $.get('https://jsonplaceholder.typicode.com/todos/1')
+        .done(function(data){
+          prefilterLog('测试请求成功');
+          prefilterLog('请求已通过预处理器');
+        });
+    });
+    $('#btnPrefilterRemove').on('click', function(){
+      $prefilterOut.text('');
+      // 注意：jQuery 没有直接移除预处理器的方法
+      // 可以通过重新设置来覆盖，但更常见的是在预处理器内部判断
+      prefilterLog('注意：$.ajaxPrefilter 一旦设置，不能直接移除');
+      prefilterLog('可以通过在预处理器内部判断条件来选择性执行');
+      prefilterLog('或使用命名空间：$.ajaxPrefilter("myFilter", function(){...})');
+      prefilterLog('然后移除：$.ajaxPrefilter("myFilter", null)');
+    });
+
+    // ========== 文件上传（FormData） ==========
+    const $uploadOut = $('#uploadOut');
+    const $uploadProg = $('#uploadProg');
+    function uploadLog(msg){ $uploadOut.text($uploadOut.text() + msg + '\n'); }
+
+    $('#btnUpload').on('click', function(){
+      $uploadOut.text('');
+      $uploadProg.val(0);
+      const files = $('#fileInput')[0] && $('#fileInput')[0].files;
+      if(!files || !files.length){ uploadLog('请选择文件'); return; }
+
+      const fd = new FormData();
+      Array.from(files).forEach(f => fd.append('files', f)); // 与后端约定字段名
+      const nick = $('#fileNick').val();
+      if(nick) fd.append('nick', nick);
+
+      $.ajax({
+        url: 'http://localhost:3000/api/upload', // TODO: 替换为可用的上传接口
+        method: 'POST',
+        data: fd,
+        processData: false,   // 不序列化 FormData
+        contentType: false,   // 让浏览器自动设置 multipart 边界
+        xhr: function(){
+          const x = $.ajaxSettings.xhr();
+          if(x.upload){
+            x.upload.onprogress = function(e){
+              if(e.lengthComputable){
+                const pct = Math.round(e.loaded * 100 / e.total);
+                $uploadProg.val(pct);
+              }
+            };
+          }
+          return x;
+        }
+      })
+      .done(function(res){
+        uploadLog('上传成功');
+        try { uploadLog(JSON.stringify(res, null, 2)); } catch{}
+      })
+      .fail(function(xhr, status){
+        uploadLog('上传失败: ' + status);
+        if(xhr.responseText){ uploadLog(xhr.responseText.substring(0, 200)); }
+        uploadLog('提示：将 url 改为可访问的后端 /api/upload，或在本地起一个支持 multipart 的服务端进行测试。');
+      })
+      .always(function(){
+        uploadLog('完成');
+      });
+    });
+  </script>
+</body>
+</html>
+
+

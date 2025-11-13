@@ -1,0 +1,712 @@
+<!--
+教案（40 分钟）：02 遍历与结构操作
+
+【目标】
+- 掌握常用遍历 API：find/closest/parents/children/siblings/eq
+- 掌握结构修改：append/prepend/before/after/remove/empty/clone
+- 正确序列化表单：serialize/serializeArray；理解 name/value 规则
+- 形成“先选范围，再遍历/过滤，再结构修改”的流程
+
+【课前准备（2 分）】
+- 打开本文件（左侧列表、右侧表单）；Console 可见
+
+【0–5 分｜整体流程】
+- 定位范围 → 遍历获取子集 → 结构修改（插/删/复制/清空）
+- 演示：$('#list').find('.item')、$(e.target).closest('.item')
+
+【5–15 分｜遍历 API（找得准）】
+- .find(selector)：在当前集合的后代中查找
+- .closest(selector)：从当前元素向上找到最近祖先（含自身）
+- .parent()/.parents(selector)：父/所有祖先；.children()：直接子元素
+- .siblings(selector)：同级兄弟；.eq(n)/.first()/.last()：子集
+- 实操：点击“删除”时用 $(this).closest('.item').remove()
+
+【15–25 分｜结构 API（改得稳）】
+- 插入：append/prepend（内部前后）、before/after（同级前后）
+- 删除/清空：remove（含节点本身）/empty（仅清内容）
+- 复制：clone(true)（是否复制事件处理）
+- 实操：输入名称点击“添加”→ 使用 $('<div/>') + append；“复制第一项”→ .first().clone(true)
+- 练习：把“香蕉”项移动到列表顶部（思路：取到元素 → .prependTo('#list')）
+
+【25–32 分｜表单与序列化】
+- serialize()：URL 查询串；serializeArray()：{name, value} 数组
+- name 规则：checkbox 复选生成多对；无 name 不参与序列化
+- 实操：提交表单 → 查看右侧 <pre> 输出
+- 练习：给复选加一个新值，观察数组输出变化
+
+【32–37 分｜易错点与技巧】
+- 反复 DOM 插入触发布局：可先构造片段/字符串再一次性 html（性能细节下节展开）
+- clone 后 ID 冲突：避免复制带唯一 ID 的元素
+- 事件委托 vs 每项绑定：列表动态增删应当委托在容器上（预告下节）
+
+【37–40 分｜练习与复盘】
+- 练习 A：点击“复制第一项”后，删除第二项
+- 练习 B：把列表内容清空再一次性渲染 3 项（append vs html 对比）
+- 复盘：范围→遍历→修改；结构 API 选型；表单序列化 name/value
+
+【讲师脚本】
+- 06:00 演示 closest 与 parents 的区别
+- 16:00 解释 before/after 与 append/prepend 的差异与场景
+- 26:00 展示 serialize vs serializeArray 的输出差异
+- 34:00 强调 clone(true) 是否复制事件
+-->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>02 遍历与结构操作</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; padding: 24px; }
+    .wrap { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .card { border: 1px solid #d0d7de; border-radius: 8px; padding: 12px; }
+    .item { padding: 6px 8px; border: 1px solid #eee; border-radius: 6px; margin: 4px 0; }
+    label { display: block; margin: 6px 0; }
+    .sel { outline: 2px dashed #f59e0b; background: #fff7ed; }
+    .hl-red { color: #b42318; }
+    .hl-bg { background: #e0f2fe; }
+    .tree { padding: 8px; border: 1px dashed #d0d7de; border-radius: 6px; margin: 8px 0; }
+    .tree > div { margin-left: 20px; }
+    .tree > div > div { margin-left: 20px; }
+    pre { background:#0b1020; color:#d0d7de; padding:10px; border-radius:8px; overflow:auto; max-height:200px; }
+    #horizontal { list-style: none; padding: 0; display: flex; gap: 8px; }
+    #horizontal li { padding: 6px 12px; border: 1px solid #eee; border-radius: 6px; }
+    .muted { color: #6e7781; font-size: 14px; }
+    table.tbl { width: 100%; border-collapse: collapse; margin-top: 8px; }
+    .tbl th, .tbl td { border: 1px solid #e5e7eb; padding: 6px; font-size: 14px; }
+    .tbl th { background: #f8fafc; text-align: left; }
+  </style>
+</head>
+<body>
+  <h1>02 遍历与结构操作</h1>
+
+  <div class="card">
+    <p class="muted">本章要点速查</p>
+    <ul class="muted">
+      <li>遍历：从“当前位置”找父/子/兄弟；<code>.find</code> 向下，<code>.closest</code> 向上（含自身），<code>.parent</code> 仅父级。</li>
+      <li>结构：<code>append/prepend</code> 是“内部前后”；<code>before/after</code> 是“同级前后”；<code>*To</code> 是“被插入元素调用”。</li>
+      <li>删除：<code>remove</code> 移除节点本身；<code>empty</code> 只清内容；<code>clone(true)</code> 复制时包含事件。</li>
+      <li>尺寸：<code>width/height</code> 内容；<code>innerWidth</code> 含 padding；<code>outerWidth</code> 含 border；<code>offset</code> 相对 document。</li>
+      <li>表单序列化：<code>serialize</code> 得查询串；<code>serializeArray</code> 得对象数组；必须有 <code>name</code> 才参与。</li>
+    </ul>
+    <table class="tbl" style="margin-top:8px;">
+      <thead>
+        <tr><th>类别</th><th>API</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td rowspan="6">遍历</td><td>.find(sel)</td><td>后代中查找</td></tr>
+        <tr><td>.closest(sel)</td><td>向上最近祖先（含自身）</td></tr>
+        <tr><td>.parent() / .parents(sel)</td><td>父级 / 所有祖先</td></tr>
+        <tr><td>.children(sel)</td><td>直接子元素</td></tr>
+        <tr><td>.siblings(sel)</td><td>同级兄弟</td></tr>
+        <tr><td>.prev()/.next()/.prevAll()/.nextAll()/.prevUntil()/.nextUntil()</td><td>前后遍历</td></tr>
+        <tr><td>.parentsUntil(sel)</td><td>向上直到匹配（不含匹配元素）</td></tr>
+        <tr><td>.addBack()</td><td>合并上一级集合</td></tr>
+        <tr><td>.contents()</td><td>获取子节点（含文本节点）</td></tr>
+        <tr><td rowspan="12">结构</td><td>.append(content)</td><td>内部末尾</td></tr>
+        <tr><td>.prepend(content)</td><td>内部开头</td></tr>
+        <tr><td>.before(content)</td><td>同级前</td></tr>
+        <tr><td>.after(content)</td><td>同级后</td></tr>
+        <tr><td>.prependTo(target) / .appendTo(target)</td><td>被插入元素调用</td></tr>
+        <tr><td>.insertBefore(target) / .insertAfter(target)</td><td>同级插入的 To 版本</td></tr>
+        <tr><td>.remove() / .empty() / .replaceWith()</td><td>删除/清空/替换</td></tr>
+        <tr><td>.detach()</td><td>移除但保留数据和事件</td></tr>
+        <tr><td>.wrap(html) / .unwrap()</td><td>包裹/取消包裹</td></tr>
+        <tr><td>.html() / .html(html)</td><td>读取/设置 HTML</td></tr>
+        <tr><td>.text() / .text(text)</td><td>读取/设置文本</td></tr>
+        <tr><td>.clone(true/false)</td><td>复制元素（true包含事件）</td></tr>
+        <tr><td rowspan="3">尺寸位置</td><td>.width()/.height()/.innerWidth()/.outerWidth()</td><td>宽度高度系列</td></tr>
+        <tr><td>.offset() / .position()</td><td>相对 document / 定位父级</td></tr>
+        <tr><td>.scrollTop() / .scrollLeft()</td><td>滚动位置</td></tr>
+        <tr><td rowspan="2">数据</td><td>.data(key, val) / .data(key)</td><td>读写 data-* 属性</td></tr>
+        <tr><td>.removeData(key)</td><td>移除数据</td></tr>
+        <tr><td rowspan="2">表单</td><td>.serialize()</td><td>URL 查询串</td></tr>
+        <tr><td>.serializeArray()</td><td>{name, value} 数组</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="wrap">
+    <div class="card">
+      <p>动态增删、父子遍历、clone/empty。</p>
+      <div id="list">
+        <div class="item"><span class="txt">苹果</span> <button class="rm">删除</button></div>
+        <div class="item"><span class="txt">香蕉</span> <button class="rm">删除</button></div>
+      </div>
+      <p>
+        <input id="name" placeholder="名称" />
+        <button id="add">添加</button>
+        <button id="dup">复制第一项</button>
+        <button id="clear">清空</button>
+        <button id="moveTop">把“香蕉”移到顶部</button>
+      </p>
+    </div>
+
+    <div class="card">
+      <p>表单序列化 serialize()/serializeArray()</p>
+      <form id="f">
+        <label>姓名 <input name="user" /></label>
+        <label>爱好
+          <label><input type="checkbox" name="hobby" value="run" /> 跑步</label>
+          <label><input type="checkbox" name="hobby" value="read" /> 读书</label>
+        </label>
+        <button type="submit">提交</button>
+      </form>
+      <pre id="out"></pre>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <p>结构 API 扩展：append/prepend/before/after/replaceWith/appendTo/prependTo；遍历 parentsUntil/siblings 过滤。</p>
+    <div id="struct">
+      <div class="item"><b>甲</b></div>
+      <div class="item"><b>乙</b></div>
+      <div class="item"><b>丙</b></div>
+    </div>
+    <p>
+      <button id="btnBefore">在“乙”前 before(X)</button>
+      <button id="btnAfter">在“乙”后 after(Y)</button>
+      <button id="btnReplace">把“丙”替换为 Z</button>
+      <button id="btnAppendTo">把“甲”移到末尾 (appendTo)</button>
+      <button id="btnParentsSib">parentsUntil/siblings 示例</button>
+    </p>
+    <pre id="log2"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">遍历 API 完整演示：find/closest/parent/parents/children/siblings。</p>
+    <div id="traverseTree" class="tree">
+      <div class="root" data-id="root">
+        ROOT
+        <div class="level1" data-id="l1">
+          L1
+          <div class="level2" data-id="l2">L2 <span class="target">TARGET</span></div>
+          <div class="level2">L2-2</div>
+        </div>
+        <div class="level1" data-id="l1b">L1-B</div>
+      </div>
+    </div>
+    <p>
+      <button id="btnFind">.find('.target')</button>
+      <button id="btnClosest">从 TARGET .closest('.root')</button>
+      <button id="btnParent">从 TARGET .parent()</button>
+      <button id="btnParents">从 TARGET .parents('.level1')</button>
+      <button id="btnChildren">从 ROOT .children()</button>
+      <button id="btnSiblings">从 L2 .siblings()</button>
+      <button id="btnResetTrav">重置</button>
+    </p>
+    <pre id="travOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">前后遍历：prev/next/prevAll/nextAll/prevUntil/nextUntil。</p>
+    <ul id="horizontal">
+      <li class="h-item" data-n="1">1</li>
+      <li class="h-item" data-n="2">2</li>
+      <li class="h-item target" data-n="3">TARGET</li>
+      <li class="h-item" data-n="4">4</li>
+      <li class="h-item" data-n="5">5</li>
+    </ul>
+    <p>
+      <button id="btnPrev">.prev()</button>
+      <button id="btnNext">.next()</button>
+      <button id="btnPrevAll">.prevAll()</button>
+      <button id="btnNextAll">.nextAll()</button>
+      <button id="btnPrevUntil">.prevUntil('.h-item:first')</button>
+      <button id="btnNextUntil">.nextUntil('.h-item:last')</button>
+      <button id="btnResetH">重置</button>
+    </p>
+    <pre id="hOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">结构 API 完整对比：append/prepend/before/after/prependTo/insertBefore/insertAfter。</p>
+    <div id="structFull">
+      <div class="item" id="ref">参考项</div>
+    </div>
+    <p>
+      <button id="btnAppend">.append(X)</button>
+      <button id="btnPrepend">.prepend(Y)</button>
+      <button id="btnBeforeFull">.before(A)</button>
+      <button id="btnAfterFull">.after(B)</button>
+      <button id="btnPrependTo">X.prependTo('#structFull')</button>
+      <button id="btnBeforeTo">A.insertBefore('#ref')</button>
+      <button id="btnAfterTo">B.insertAfter('#ref')</button>
+      <button id="btnResetSt">重置结构</button>
+    </p>
+    <pre id="structOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">尺寸与位置：width/height/innerWidth/outerWidth/offset/position/scrollTop。</p>
+    <div id="sizeDemo" style="position:relative; border:1px dashed #d0d7de; padding:20px; height:150px; overflow:auto;">
+      <div id="sizeBox" style="position:absolute; left:30px; top:30px; width:100px; height:60px; padding:10px; border:2px solid #2563eb; background:#e0f2fe;">
+        BOX
+      </div>
+      <div style="height:200px;">滚动内容区域</div>
+    </div>
+    <p>
+      <button id="btnSize">读取尺寸</button>
+      <button id="btnOffset">读取 offset/position</button>
+      <button id="btnScroll">scrollTop/scrollLeft</button>
+    </p>
+    <pre id="sizeOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">遍历 API 补充：parentsUntil、addBack、contents。</p>
+    <div id="traverseExtend" class="tree">
+      <div class="root-ext" data-level="0">
+        ROOT-EXT
+        <div class="mid-ext" data-level="1">
+          MID
+          <div class="leaf-ext" data-level="2">LEAF</div>
+        </div>
+      </div>
+    </div>
+    <p>
+      <button id="btnParentsUntil">.parentsUntil('.root-ext')</button>
+      <button id="btnAddBack">.find().addBack() 合并</button>
+      <button id="btnContents">.contents() 包含文本节点</button>
+      <button id="btnResetTraverseExt">重置</button>
+    </p>
+    <pre id="traverseExtOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">结构 API 补充：wrap/unwrap、detach、html/text、clone(true/false) 对比。</p>
+    <div id="structExtend">
+      <div class="item-ext" id="wrapDemo">需要包裹的元素</div>
+      <div class="item-ext" id="detachDemo" data-keep="true">会被 detach 的元素</div>
+      <div class="item-ext" id="htmlDemo">HTML 内容 <b>测试</b></div>
+      <div class="item-ext" id="cloneDemo">克隆测试项</div>
+    </div>
+    <p>
+      <button id="btnWrap">.wrap('&lt;div class="wrapper"&gt;')</button>
+      <button id="btnUnwrap">.unwrap() 取消包裹</button>
+      <button id="btnDetach">.detach() 移除但保留数据</button>
+      <button id="btnReattach">重新附加 detach 的元素</button>
+      <button id="btnHtmlRead">.html() 读取</button>
+      <button id="btnHtmlWrite">.html('新内容') 设置</button>
+      <button id="btnTextRead">.text() 读取</button>
+      <button id="btnTextWrite">.text('纯文本') 设置</button>
+      <button id="btnCloneTrue">.clone(true) 复制事件</button>
+      <button id="btnCloneFalse">.clone(false) 不复制事件</button>
+      <button id="btnResetStructExt">重置</button>
+    </p>
+    <pre id="structExtOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">data 存取：data(key,val) / data(key) / removeData。</p>
+    <div id="dataDemo">
+      <div class="item" data-id="100" data-role="user">ITEM-A</div>
+      <div class="item">ITEM-B</div>
+    </div>
+    <p>
+      <button id="btnDataRead">读取 data</button>
+      <button id="btnDataWrite">设置 data('score', 95)</button>
+      <button id="btnDataAll">读取所有 data()</button>
+      <button id="btnRemoveData">removeData('score')</button>
+    </p>
+    <pre id="dataOut"></pre>
+  </div>
+
+  <script src="https://cdn.bootcss.com/jquery/3.4.0/jquery.min.js"></script>
+  <script>
+    // 增删与遍历
+    $('#add').on('click', function(){
+      const val = $('#name').val().trim(); if(!val) return;
+      const $li = $('<div class="item"/>').append(
+        $('<span class="txt"/>').text(val), ' ', $('<button class="rm">删除</button>')
+      );
+      $('#list').append($li);
+      $('#name').val('');
+    });
+
+    $('#list').on('click', '.rm', function(){
+      $(this).closest('.item').remove();
+    });
+
+    $('#dup').on('click', function(){
+      const $first = $('#list .item').first(); if(!$first.length) return;
+      $('#list').append($first.clone(true));
+    });
+
+    $('#clear').on('click', function(){ $('#list').empty(); });
+
+    $('#moveTop').on('click', function(){
+      const $banana = $('#list .item .txt').filter(function(){ return $(this).text()==='香蕉'; }).closest('.item');
+      if($banana.length) $banana.prependTo('#list');
+    });
+
+    // 表单序列化
+    $('#f').on('submit', function(e){
+      e.preventDefault();
+      const qs = $(this).serialize();
+      const arr = $(this).serializeArray();
+      $('#out').text('querystring: ' + qs + '\narray: ' + JSON.stringify(arr, null, 2));
+    });
+
+    // 结构 API 扩展示例
+    const $log2 = $('#log2');
+    function log2(msg){ $log2.text($log2.text() + msg + "\n"); }
+    $('#btnBefore').on('click', function(){
+      $('#struct .item').eq(1).before('<div class="item">X</div>');
+      log2('before: 在乙前插入 X');
+    });
+    $('#btnAfter').on('click', function(){
+      $('#struct .item').eq(1).after('<div class="item">Y</div>');
+      log2('after: 在乙后插入 Y');
+    });
+    $('#btnReplace').on('click', function(){
+      $('#struct .item').last().replaceWith('<div class="item">Z</div>');
+      log2('replaceWith: 用 Z 替换末项');
+    });
+    $('#btnAppendTo').on('click', function(){
+      $('#struct .item').first().appendTo('#struct');
+      log2('appendTo: 把首项移到末尾');
+    });
+    $('#btnParentsSib').on('click', function(){
+      const $mid = $('#struct .item').eq(1);
+      const sibCount = $mid.siblings('.item').length;
+      const pUntil = $mid.parentsUntil('body').length;
+      log2('siblings(.item)=' + sibCount + ' | parentsUntil(body)=' + pUntil);
+    });
+
+    // 遍历 API 完整演示
+    function clearTrav(){ $('#traverseTree *').removeClass('sel hl-red hl-bg'); $('#travOut').text(''); }
+    function dumpTrav($jq, title){
+      const list = $jq.map(function(i,el){ return $(el).attr('data-id') || $(el).text().trim() || el.tagName.toLowerCase(); }).get();
+      $('#travOut').text(title + ' -> [' + list.join(', ') + '] (count=' + list.length + ')');
+    }
+    $('#btnFind').on('click', function(){
+      clearTrav();
+      const $res = $('#traverseTree .root').find('.target');
+      $res.addClass('sel');
+      dumpTrav($res, '.find(.target)');
+    });
+    $('#btnClosest').on('click', function(){
+      clearTrav();
+      const $res = $('.target').closest('.root');
+      $res.addClass('hl-bg');
+      dumpTrav($res, '从 TARGET .closest(.root)');
+    });
+    $('#btnParent').on('click', function(){
+      clearTrav();
+      const $res = $('.target').parent();
+      $res.addClass('sel');
+      dumpTrav($res, '从 TARGET .parent()');
+    });
+    $('#btnParents').on('click', function(){
+      clearTrav();
+      const $res = $('.target').parents('.level1');
+      $res.addClass('hl-red');
+      dumpTrav($res, '从 TARGET .parents(.level1)');
+    });
+    $('#btnChildren').on('click', function(){
+      clearTrav();
+      const $res = $('#traverseTree .root').children();
+      $res.addClass('sel');
+      dumpTrav($res, '从 ROOT .children()');
+    });
+    $('#btnSiblings').on('click', function(){
+      clearTrav();
+      const $res = $('.target').closest('.level2').siblings();
+      $res.addClass('hl-bg');
+      dumpTrav($res, '从 L2 .siblings()');
+    });
+    $('#btnResetTrav').on('click', function(){ clearTrav(); });
+
+    // 前后遍历
+    function clearH(){ $('#horizontal .h-item').removeClass('sel hl-red hl-bg'); $('#hOut').text(''); }
+    function dumpH($jq, title){
+      const list = $jq.map(function(i,el){ return $(el).text().trim(); }).get();
+      $('#hOut').text(title + ' -> [' + list.join(', ') + '] (count=' + list.length + ')');
+    }
+    $('#btnPrev').on('click', function(){
+      clearH();
+      const $res = $('.target').prev();
+      $res.addClass('sel');
+      dumpH($res, '.prev()');
+    });
+    $('#btnNext').on('click', function(){
+      clearH();
+      const $res = $('.target').next();
+      $res.addClass('sel');
+      dumpH($res, '.next()');
+    });
+    $('#btnPrevAll').on('click', function(){
+      clearH();
+      const $res = $('.target').prevAll();
+      $res.addClass('hl-red');
+      dumpH($res, '.prevAll()');
+    });
+    $('#btnNextAll').on('click', function(){
+      clearH();
+      const $res = $('.target').nextAll();
+      $res.addClass('hl-red');
+      dumpH($res, '.nextAll()');
+    });
+    $('#btnPrevUntil').on('click', function(){
+      clearH();
+      const $res = $('.target').prevUntil('.h-item:first');
+      $res.addClass('hl-bg');
+      dumpH($res, '.prevUntil(.h-item:first)');
+    });
+    $('#btnNextUntil').on('click', function(){
+      clearH();
+      const $res = $('.target').nextUntil('.h-item:last');
+      $res.addClass('hl-bg');
+      dumpH($res, '.nextUntil(.h-item:last)');
+    });
+    $('#btnResetH').on('click', function(){ clearH(); });
+
+    // 结构 API 完整对比
+    function resetStruct(){ $('#structFull').html('<div class="item" id="ref">参考项</div>'); $('#structOut').text(''); }
+    function dumpStruct(title){
+      const html = $('#structFull').html().replace(/\s+/g, ' ').substring(0, 100);
+      $('#structOut').text(title + '\n结构: ' + html);
+    }
+    $('#btnAppend').on('click', function(){
+      $('#structFull').append('<div class="item">X (append)</div>');
+      dumpStruct('.append(X) 在内部末尾');
+    });
+    $('#btnPrepend').on('click', function(){
+      $('#structFull').prepend('<div class="item">Y (prepend)</div>');
+      dumpStruct('.prepend(Y) 在内部开头');
+    });
+    $('#btnBeforeFull').on('click', function(){
+      $('#ref').before('<div class="item">A (before)</div>');
+      dumpStruct('.before(A) 在同级前');
+    });
+    $('#btnAfterFull').on('click', function(){
+      $('#ref').after('<div class="item">B (after)</div>');
+      dumpStruct('.after(B) 在同级后');
+    });
+    $('#btnPrependTo').on('click', function(){
+      $('<div class="item">X2 (prependTo)</div>').prependTo('#structFull');
+      dumpStruct('X2.prependTo(...) 把 X2 插入到内部开头');
+    });
+    $('#btnBeforeTo').on('click', function(){
+      $('<div class="item">A2 (insertBefore)</div>').insertBefore('#ref');
+      dumpStruct('A2.insertBefore(#ref) 把 A2 放在 #ref 前面');
+    });
+    $('#btnAfterTo').on('click', function(){
+      $('<div class="item">B2 (insertAfter)</div>').insertAfter('#ref');
+      dumpStruct('B2.insertAfter(#ref) 把 B2 放在 #ref 后面');
+    });
+    $('#btnResetSt').on('click', function(){ resetStruct(); });
+
+    // 尺寸与位置
+    const $sizeOut = $('#sizeOut');
+    function dumpSize(msg){ $sizeOut.text($sizeOut.text() + msg + "\n"); }
+    $('#btnSize').on('click', function(){
+      $sizeOut.text('');
+      const $b = $('#sizeBox');
+      dumpSize('width: ' + $b.width() + ' | height: ' + $b.height());
+      dumpSize('innerWidth: ' + $b.innerWidth() + ' | innerHeight: ' + $b.innerHeight());
+      dumpSize('outerWidth: ' + $b.outerWidth() + ' | outerHeight: ' + $b.outerHeight());
+      dumpSize('outerWidth(true): ' + $b.outerWidth(true) + ' (含 margin)');
+    });
+    $('#btnOffset').on('click', function(){
+      $sizeOut.text('');
+      const $b = $('#sizeBox');
+      const off = $b.offset();
+      const pos = $b.position();
+      dumpSize('offset: {top: ' + off.top + ', left: ' + off.left + '} (相对 document)');
+      dumpSize('position: {top: ' + pos.top + ', left: ' + pos.left + '} (相对定位父级)');
+    });
+    $('#btnScroll').on('click', function(){
+      $sizeOut.text('');
+      const $c = $('#sizeDemo');
+      const st = $c.scrollTop();
+      const sl = $c.scrollLeft();
+      dumpSize('scrollTop: ' + st + ' | scrollLeft: ' + sl);
+      $c.scrollTop(50);
+      dumpSize('设置 scrollTop(50) 后: ' + $c.scrollTop());
+    });
+
+    // data 存取
+    const $dataOut = $('#dataOut');
+    function dumpData(msg){ $dataOut.text($dataOut.text() + msg + "\n"); }
+    $('#btnDataRead').on('click', function(){
+      $dataOut.text('');
+      const $a = $('#dataDemo .item').first();
+      dumpData('data-id: ' + $a.data('id'));
+      dumpData('data-role: ' + $a.data('role'));
+      dumpData('data-score: ' + ($a.data('score') || '未设置'));
+    });
+    $('#btnDataWrite').on('click', function(){
+      const $a = $('#dataDemo .item').first();
+      $a.data('score', 95);
+      dumpData('设置 data("score", 95)');
+      dumpData('读取: ' + $a.data('score'));
+    });
+    $('#btnDataAll').on('click', function(){
+      $dataOut.text('');
+      const $a = $('#dataDemo .item').first();
+      const all = $a.data();
+      dumpData('所有 data: ' + JSON.stringify(all, null, 2));
+    });
+    $('#btnRemoveData').on('click', function(){
+      const $a = $('#dataDemo .item').first();
+      $a.removeData('score');
+      dumpData('removeData("score") 后: ' + ($a.data('score') || 'undefined'));
+    });
+
+    // ============================================
+    // 遍历 API 补充
+    // ============================================
+    function clearTraverseExt(){
+      $('#traverseExtend *').removeClass('sel hl-red hl-bg');
+      $('#traverseExtOut').text('');
+    }
+    function logTraverseExt(msg){
+      const old = $('#traverseExtOut').text();
+      $('#traverseExtOut').text(old + msg + '\n');
+    }
+
+    $('#btnParentsUntil').on('click', function(){
+      clearTraverseExt();
+      const $leaf = $('#traverseExtend .leaf-ext');
+      const $parents = $leaf.parentsUntil('.root-ext');
+      $parents.addClass('sel');
+      const tags = $parents.map(function(){ return $(this).attr('data-level') || $(this).prop('tagName'); }).get();
+      logTraverseExt('.parentsUntil(".root-ext") -> [' + tags.join(', ') + '] (count=' + $parents.length + ')');
+      logTraverseExt('说明：从当前元素向上查找，直到匹配 .root-ext（不含 .root-ext）');
+    });
+
+    $('#btnAddBack').on('click', function(){
+      clearTraverseExt();
+      const $root = $('#traverseExtend .root-ext');
+      const $combined = $root.find('.leaf-ext').addBack();
+      $combined.addClass('sel');
+      const texts = $combined.map(function(){ return $(this).text().trim(); }).get();
+      logTraverseExt('.find(".leaf-ext").addBack() -> [' + texts.join(', ') + ']');
+      logTraverseExt('说明：addBack() 将上一级的集合合并到当前集合');
+    });
+
+    $('#btnContents').on('click', function(){
+      clearTraverseExt();
+      const $mid = $('#traverseExtend .mid-ext');
+      const $contents = $mid.contents();
+      const nodeTypes = $contents.map(function(){
+        if(this.nodeType === 3) return '文本节点';
+        if(this.nodeType === 1) return this.tagName.toLowerCase();
+        return '其他';
+      }).get();
+      logTraverseExt('.contents() -> [' + nodeTypes.join(', ') + '] (count=' + $contents.length + ')');
+      logTraverseExt('说明：包含文本节点和元素节点，而 .children() 只包含元素节点');
+    });
+
+    $('#btnResetTraverseExt').on('click', function(){ clearTraverseExt(); });
+
+    // ============================================
+    // 结构 API 补充
+    // ============================================
+    function resetStructExt(){
+      $('#structExtend').html(`
+        <div class="item-ext" id="wrapDemo">需要包裹的元素</div>
+        <div class="item-ext" id="detachDemo" data-keep="true">会被 detach 的元素</div>
+        <div class="item-ext" id="htmlDemo">HTML 内容 <b>测试</b></div>
+        <div class="item-ext" id="cloneDemo">克隆测试项</div>
+      `);
+      // 重新绑定事件
+      $('#cloneDemo').off('click').on('click', function(){
+        alert('原始元素被点击');
+      });
+      $('#structExtOut').text('');
+    }
+    function logStructExt(msg){
+      const old = $('#structExtOut').text();
+      $('#structExtOut').text(old + msg + '\n');
+    }
+
+    let $detachedElement = null;
+
+    $('#btnWrap').on('click', function(){
+      $('#wrapDemo').wrap('<div class="wrapper" style="border:2px dashed #10b981; padding:4px; margin:4px 0;"></div>');
+      logStructExt('.wrap() 用新元素包裹当前元素');
+      logStructExt('结构: ' + $('#wrapDemo').parent().prop('outerHTML').substring(0, 80) + '...');
+    });
+
+    $('#btnUnwrap').on('click', function(){
+      $('#wrapDemo').unwrap();
+      logStructExt('.unwrap() 移除包裹元素，保留内容');
+    });
+
+    $('#btnDetach').on('click', function(){
+      $detachedElement = $('#detachDemo').detach();
+      logStructExt('.detach() 移除元素但保留数据和事件');
+      logStructExt('data-keep: ' + ($detachedElement.data('keep') || '未找到'));
+      logStructExt('元素已从 DOM 移除，但保存在变量中');
+    });
+
+    $('#btnReattach').on('click', function(){
+      if($detachedElement && $detachedElement.length){
+        $('#structExtend').append($detachedElement);
+        logStructExt('重新附加 detach 的元素');
+        logStructExt('data-keep: ' + $detachedElement.data('keep'));
+      } else {
+        logStructExt('没有可附加的元素（先执行 detach）');
+      }
+    });
+
+    $('#btnHtmlRead').on('click', function(){
+      const html = $('#htmlDemo').html();
+      logStructExt('.html() 读取: ' + html);
+    });
+
+    $('#btnHtmlWrite').on('click', function(){
+      $('#htmlDemo').html('<strong>新 HTML</strong> <em>内容</em>');
+      logStructExt('.html() 设置: 会解析 HTML 标签');
+      logStructExt('读取结果: ' + $('#htmlDemo').html());
+    });
+
+    $('#btnTextRead').on('click', function(){
+      const text = $('#htmlDemo').text();
+      logStructExt('.text() 读取: ' + text);
+      logStructExt('说明：只获取文本内容，不包含 HTML 标签');
+    });
+
+    $('#btnTextWrite').on('click', function(){
+      $('#htmlDemo').text('<strong>纯文本</strong>');
+      logStructExt('.text() 设置: 作为纯文本插入，不会解析 HTML');
+      logStructExt('读取结果: ' + $('#htmlDemo').html());
+    });
+
+    // 为克隆测试绑定事件
+    $('#cloneDemo').on('click', function(){
+      alert('原始元素被点击');
+    });
+
+    $('#btnCloneTrue').on('click', function(){
+      const $original = $('#cloneDemo');
+      const $cloned = $original.clone(true);
+      $cloned.text($cloned.text() + ' (clone(true))');
+      $('#structExtend').append($cloned);
+      logStructExt('.clone(true) 复制元素并包含事件处理程序');
+      logStructExt('点击克隆的元素也会触发事件');
+    });
+
+    $('#btnCloneFalse').on('click', function(){
+      const $original = $('#cloneDemo');
+      const $cloned = $original.clone(false);
+      $cloned.text($cloned.text() + ' (clone(false))');
+      $('#structExtend').append($cloned);
+      logStructExt('.clone(false) 复制元素但不包含事件处理程序');
+      logStructExt('点击克隆的元素不会触发事件');
+    });
+
+    $('#btnResetStructExt').on('click', function(){
+      resetStructExt();
+    });
+
+    // 初始化
+    resetStructExt();
+  </script>
+</body>
+</html>
+
+

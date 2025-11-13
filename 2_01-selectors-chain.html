@@ -1,0 +1,1466 @@
+<!--
+教案（40 分钟）：jQuery 选择器、链式与集合
+
+【教学目标】
+- 熟练用 jQuery 选择器找到正确的一组元素（集合思维）
+- 会用链式调用完成“从定位到修改”的流水线
+- 正确认知 .attr/.prop、.text/.html、集合迭代/投影 API 的差异
+- 写出可读、性能合理的选择表达式（类选择器优先，复杂用 .filter 分步）
+
+【课前准备（2 分）】
+- 打开本文件与 DevTools（Elements/Console）。确保 jQuery CDN 可用
+- 讲师演示 Console：$('#list .item').length、addClass 隐式迭代
+
+【0–5 分｜引入与心智】
+- jQuery 对象=“元素集合”，大多数 API 对集合隐式迭代
+- 选择器（Sizzle）→ 返回集合；链式在同一集合上持续加工
+- 演示：$('#list .item').addClass('on') → 全部高亮
+
+【5–15 分｜选择器体系（找得准）】
+- 基础/组合：#id .class tag、后代/子代/相邻（空格/>/+）
+- 属性： [type=text] [data-id=2]（实际工程常用 data-*）
+- 位置/可见性： :first :last :eq/:lt/:gt :even/:odd :visible/:hidden（慎用大批量）
+- 内容匹配：:contains('文本')（说明非标准、性能差）
+- 分步写法：简单选择器 + .filter(fn) 优于一串复杂选择器
+  例：$('#list .item').filter((i,el)=>$(el).data('id')%2===0)
+- 遍历 vs 选择：$('.box .item') vs $('.box').find('.item')；向上最近祖先 .closest('.card')
+- 实操按钮“选择偶数项并高亮”：讲解 .filter 中的 this 与 data('id')
+
+【15–25 分｜链式与集合运算（写得顺）】
+- 链式规则：多数 API 返回集合自身；.find 压栈，.end 回退
+- 集合运算：.add 合并、.has 子孙过滤、.not 反选
+- 子集：.eq .first .last .slice
+- 典型链：$('#list .item').filter(...).addClass('on').append(' ✓')
+- 练习：除第一个外都加 class 'rest'（提示：.slice(1)）
+
+【25–32 分｜集合迭代与投影（批量做）】
+- .each((i,el)=>{}) vs .map((i,el)=>val)（.each 副作用；.map 产出列表）
+- .get()/.toArray() 把集合转原生数组，再用原生 map/filter
+- .is(selector)：条件判断（事件回调中常用）
+- Console 演示：$('#list .item').map((i,el)=>$(el).text()).get()
+
+【32–37 分｜读写 API 与差异（不踩坑）】
+- 文本/HTML/值：.text（安全）/.html（有 XSS 风险）/.val
+- 属性/状态：.attr('src')；布尔/交互状态用 .prop('checked',true)
+- 样式/类名：.addClass/.removeClass/.toggleClass；.css({color:'red'})
+- 尺寸速览：.width/.height/.innerWidth/.outerWidth(true)
+
+【37–40 分｜练习与复盘】
+- 练习 A：偶数项高亮 + 勾号（按钮已提供）
+- 练习 B：用“简单选择器 + .filter”改写复杂选择器
+- 复盘：集合→链式流水线；.filter 分步；.end 回退；.text/.html、.attr/.prop 区别；.get 转数组
+
+【常见坑与更正】
+- 过度使用 :eq/:lt/:gt → 用 .slice 更可读
+- 重复查询相同选择器 → 缓存变量 const $items = $('#list .item')
+- 用 .html 插入用户输入 → XSS 风险，改用 .text 或消毒
+- 用 .attr('checked',...) 改状态不生效 → 用 .prop('checked',...)
+
+【讲师脚本（时间节点）】
+- 00:30 解释“集合思维”，Console 演示 .length/.addClass
+- 07:00 讲解 .filter（data-id 偶数），点击演示按钮
+- 16:00 展示 .find().end() 回退
+- 26:30 提醒 .map + .get 转原生数组
+- 33:00 prop vs attr 强调布尔状态
+- 38:00 小练习 B，巡班并点评一例
+
+【评价】
+- 课堂小练（A/B）完成度；“prop vs attr”答题正确率
+-->
+
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>01 选择器与链式</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; padding: 24px; }
+    .card { border: 1px solid #d0d7de; border-radius: 8px; padding: 12px; margin: 8px 0; }
+    .item { padding: 6px 8px; border: 1px solid #eee; border-radius: 6px; margin: 4px 0; }
+    .on { background: #e8f0fe; }
+    .muted { color: #6e7781; }
+    .sel { outline: 2px dashed #f59e0b; }
+    .hl-red { color: #b42318; }
+    .hl-bg { background: #fff7ed; }
+    .bd { border: 1px solid #94a3b8; }
+    .cell { padding: 6px 8px; border: 1px solid #eee; border-radius: 6px; margin: 4px 0; }
+    .box2 { display:inline-block; padding:8px 10px; border-radius:8px; border:1px solid #e5e7eb; margin:4px 6px; }
+    table.tbl { width: 100%; border-collapse: collapse; margin-top: 8px; }
+    .tbl th, .tbl td { border: 1px solid #e5e7eb; padding: 6px; font-size: 14px; }
+    .tbl th { background: #f8fafc; text-align: left; }
+  </style>
+</head>
+<body>
+  <h1>01 选择器与链式</h1>
+
+  <div class="card">
+    <p class="muted">本章要点速查</p>
+    <ul class="muted">
+      <li>优先用类选择器；复杂条件用“简单选择器 + <code>.filter(fn)</code>”分步。</li>
+      <li>jQuery 对象是“元素集合”，大多数 API 隐式迭代，链式返回自身；<code>.find()</code> 可 <code>.end()</code> 回退。</li>
+      <li><code>:visible</code>/<code>:hidden</code>/<code>:contains</code> 等在大批量时需谨慎（性能）。</li>
+      <li>读写区别：<code>.text</code>（安全）/<code>.html</code>（有 XSS 风险）；<code>.attr</code>（属性）/<code>.prop</code>（状态）。</li>
+    </ul>
+    <table class="tbl">
+      <thead>
+        <tr><th>分类</th><th>语法</th><th>例子</th><th>说明</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>基础</td><td>#id / .class / tag</td><td>#box, .item, div</td><td>最常用三类</td></tr>
+        <tr><td>组合</td><td>A B / A > B</td><td>.group .it / .group > .it</td><td>后代 / 子代</td></tr>
+        <tr><td>兄弟</td><td>A + B / A ~ B</td><td>.it + .it / .it ~ .it</td><td>相邻 / 一般兄弟</td></tr>
+        <tr><td>属性</td><td>[attr] / [attr="v"]</td><td>[data-id], [type="text"]</td><td>存在 / 精确匹配</td></tr>
+        <tr><td>属性前后含</td><td>^= / $= / *=</td><td>[data-id^="A"], [data-id$="9"], [data-id*="1"]</td><td>前缀/后缀/包含</td></tr>
+        <tr><td>单词匹配</td><td>[attr~="w"]</td><td>[title~="hot"]</td><td>空格分隔词</td></tr>
+        <tr><td>语言</td><td>[lang|="en"]</td><td>[lang|="en"]</td><td>en 或 en-*</td></tr>
+        <tr><td>不区分大小写</td><td>[attr="v" i]</td><td>[data-color="blue" i]</td><td>jQuery 支持 CSS4 语法</td></tr>
+        <tr><td>位置</td><td>:first/:last/:eq(n)</td><td>.item:first, .item:eq(2)</td><td>子集（慎用大批量）</td></tr>
+        <tr><td>范围</td><td>:lt(n)/:gt(n)</td><td>.item:lt(3)</td><td>小于/大于索引</td></tr>
+        <tr><td>奇偶</td><td>:even/:odd</td><td>.item:odd</td><td>0 为偶数</td></tr>
+        <tr><td>可见性</td><td>:visible/:hidden</td><td>.cell:visible</td><td>受 display/visibility 影响</td></tr>
+        <tr><td>否定</td><td>:not(sel)</td><td>.item:not(.on)</td><td>排除选择</td></tr>
+        <tr><td>内容*</td><td>:contains('x')</td><td>:contains('文')</td><td>jQuery 扩展，性能较差</td></tr>
+        <tr><td>结构*</td><td>:has(sel)/:empty/:parent</td><td>:has(em)</td><td>jQuery 扩展</td></tr>
+        <tr><td>表单*</td><td>:input/:text/:checkbox:checked</td><td>:input, :checkbox:checked</td><td>jQuery 扩展</td></tr>
+        <tr><td>状态</td><td>:disabled/:enabled/:focus</td><td>:disabled, :focus</td><td>常与表单联用</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="card">
+    <p class="muted">演示：基本选择器、过滤、链式调用、data 存取与批量操作。</p>
+    <div id="list">
+      <div class="item" data-id="1">条目 1</div>
+      <div class="item" data-id="2">条目 2</div>
+      <div class="item" data-id="3">条目 3</div>
+    </div>
+    <p>
+      <button id="btnSelect">选择偶数项并高亮</button>
+      <button id="btnReset">重置</button>
+    </p>
+  </div>
+
+  <div class="card">
+    <p class="muted">更多选择器补充：结构伪类（:nth-* / :first-child / :only-child）、标题选择器 <code>:header</code>、表单细分 <code>:radio/:checkbox/:file/:button/:submit/:selected</code>、目标 <code>:target</code>、根 <code>:root</code>、动画状态 <code>:animated</code>。</p>
+    <div id="moreSel">
+      <style>
+        #moreSel .grid { display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; }
+        #moreSel .blk { padding:6px 8px; border:1px solid #eee; border-radius:6px; }
+        #moreSel .demo-area { border:1px dashed #cbd5e1; border-radius:8px; padding:8px; }
+      </style>
+      <div class="grid">
+        <div class="demo-area" id="structBox">
+          <div class="blk">A</div>
+          <div class="blk">B</div>
+          <div class="blk">C</div>
+          <div class="blk"><span>仅子元素</span></div>
+        </div>
+        <div class="demo-area" id="headerBox">
+          <h1 class="blk" style="margin:0">标题 H1</h1>
+          <h3 class="blk" style="margin:6px 0 0">标题 H3</h3>
+          <p class="blk">段落</p>
+        </div>
+        <div class="demo-area" id="formBox">
+          <label class="blk" style="display:block"><input type="radio" name="g" checked> 单选</label>
+          <label class="blk" style="display:block"><input type="checkbox"> 复选</label>
+          <input class="blk" type="file" />
+          <select class="blk"><option>选我</option><option selected>已选</option></select>
+          <button class="blk" type="button">普通按钮</button>
+          <button class="blk" type="submit">提交按钮</button>
+        </div>
+        <div class="demo-area" id="rootBox">
+          <div id="root" class="blk">自定义 root 元素（#root）</div>
+          <div class="blk">普通元素</div>
+        </div>
+      </div>
+      <div class="mt-2">
+        <a id="hashTarget" href="#t1" class="muted">点击跳到 #t1（用于 :target）</a>
+        <div id="t1" class="blk" style="margin-top:8px">锚点目标 #t1</div>
+      </div>
+    </div>
+    <p>
+      <button id="btnNth">结构：:nth-child(2) / :first-child / :only-child</button>
+      <button id="btnHeader">标题：:header</button>
+      <button id="btnFormKinds">表单细分：:radio/:checkbox/:file/:button/:submit/:selected</button>
+      <button id="btnTarget">目标：:target</button>
+      <button id="btnRoot">根：:root（高亮文档根）</button>
+      <button id="btnRootId">元素：#root（高亮自定义根）</button>
+      <button id="btnAnimated">动画：:animated（检测正在动画的元素）</button>
+      <button id="btnMoreReset">重置</button>
+    </p>
+  </div>
+
+  <div class="card">
+    <p class="muted">集合运算与子集：.add/.not/.has/.filter；.first/.last/.eq/.slice；.is。</p>
+    <div id="setOps">
+      <div class="cell" data-cat="fruit">苹果</div>
+      <div class="cell" data-cat="fruit hot"><span>香蕉</span></div>
+      <div class="cell" data-cat="veg">茄子</div>
+      <div class="cell" data-cat="fruit"><em>梨</em></div>
+      <div class="cell" data-cat="veg hot">辣椒</div>
+    </div>
+    <p>
+      <button id="btnAddSel">.add('.hot')</button>
+      <button id="btnAddEl">.add(单个元素)</button>
+      <button id="btnNot">.not('[data-cat*=veg]')</button>
+      <button id="btnHasDesc">.has('em')</button>
+      <button id="btnFilterSel">.filter('[data-cat*=fruit]')</button>
+      <button id="btnFilterFn">.filter(fn: 文本含“椒”)</button>
+      <button id="btnSubset">.first/.last/.eq/.slice</button>
+      <button id="btnIsTest">.is(':contains(梨)')</button>
+      <button id="btnResetSet">重置</button>
+    </p>
+    <pre id="setOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">XSS 演示（教学用）：不要把用户输入直接用 <code>.html</code> 注入 DOM。</p>
+    <p class="muted">下面的输入包含一个带 <code>onerror</code> 的图片标签，若用 <code>.html</code> 注入会执行内联事件。</p>
+    <textarea id="xssInput" rows="3" style="width:100%;">
+<img src=x onerror="document.getElementById('xssLog').textContent='XSS 触发：'+ new Date().toLocaleTimeString(); this.remove();">
+    </textarea>
+    <p>
+      <button id="btnXssUnsafe">不安全注入（.html）</button>
+      <button id="btnXssSafe">安全注入（.text）</button>
+      <button id="btnXssClear">清空</button>
+    </p>
+    <div id="xssTarget" class="item" style="min-height:40px;">（目标容器）</div>
+    <pre id="xssLog"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">组合与兄弟选择器：后代/子代/相邻兄弟/一般兄弟。</p>
+    <ul id="combo" class="muted" style="list-style:none; padding-left:0;">
+      <li class="group">
+        <div class="it">一</div>
+        <div class="it"><span>二</span></div>
+        <div class="it">三</div>
+      </li>
+      <li class="group">
+        <div class="it">四</div>
+        <div class="it">五</div>
+        <div class="it">六</div>
+      </li>
+    </ul>
+    <p>
+      <button id="btnDesc">后代 .group .it</button>
+      <button id="btnChild">子代 .group > .it</button>
+      <button id="btnAdj">相邻兄弟 .it + .it</button>
+      <button id="btnGen">一般兄弟 .it ~ .it</button>
+    </p>
+  </div>
+
+  <div class="card">
+    <p class="muted">属性选择器全套：=、^=、$=、*=、~=、|=、i（不区分大小写）。</p>
+    <div id="attr">
+      <div class="cell" data-status="ok" data-id="A12" data-role="user" title="note hot" lang="en-US" data-color="Blue">A12 ok</div>
+      <div class="cell" data-status="error" data-id="B19" data-role="super-admin" title="note" lang="en" data-color="blue">B19 error</div>
+      <div class="cell" data-status="ok" data-id="C29" data-role="viewer" title="hot news" lang="zh-CN" data-color="bLuE">C29 ok</div>
+    </div>
+    <p>
+      <button id="btnEq">[data-status="error"]</button>
+      <button id="btnPrefix">[data-id^="B"]</button>
+      <button id="btnSuffix">[data-id$="9"]</button>
+      <button id="btnContainsAttr">[data-role*="admin"]</button>
+      <button id="btnWord">[title~="hot"]</button>
+      <button id="btnLang">[lang|="en"]</button>
+      <button id="btnCase">[data-color="blue" i]</button>
+    </p>
+  </div>
+
+  <div class="card">
+    <p class="muted">表单/状态选择器：:input/:text/:checkbox:checked/:disabled/:focus。</p>
+    <div id="formSel">
+      <input id="focusMe" type="text" value="focus 示例" />
+      <input type="password" value="123456" />
+      <label><input type="checkbox" checked /> 已选</label>
+      <label><input type="checkbox" disabled /> 禁用</label>
+      <select disabled><option>禁用下拉</option></select>
+    </div>
+    <p>
+      <button id="btnAllInput">:input</button>
+      <button id="btnTextSel">:text</button>
+      <button id="btnChecked">:checkbox:checked</button>
+      <button id="btnDisabled">:disabled</button>
+      <button id="btnFocus">触发 focus 并标注 :focus</button>
+    </p>
+  </div>
+
+  <div class="card">
+    <p class="muted">内容/结构伪类（jQuery 扩展）：:contains('文')、:has('选择器')、:empty/:parent。</p>
+    <div id="pseudo">
+      <div class="cell"><span>含有 文 本</span></div>
+      <div class="cell"><em>仅有子元素</em></div>
+      <div class="cell"></div>
+      <div class="cell">纯文本</div>
+    </div>
+    <p>
+      <button id="btnContains">:contains('文')</button>
+      <button id="btnHas">:has(em)</button>
+      <button id="btnEmpty">:empty</button>
+      <button id="btnParent">:parent（有子或文本）</button>
+    </p>
+  </div>
+
+  <div class="card">
+    <p class="muted">CSS 样式变化：addClass/toggleClass 与 .css({})/.css(fn)。</p>
+    <div id="csschg">
+      <span class="box2">Alpha</span>
+      <span class="box2">Beta</span>
+      <span class="box2">Gamma</span>
+      <span class="box2">Delta</span>
+    </div>
+    <p>
+      <button id="btnClassOn">加类（.hl-red .bd）</button>
+      <button id="btnClassBg">切换背景类（.hl-bg）</button>
+      <button id="btnCssSet">.css({fontSize: '14px', letterSpacing: '1px'})</button>
+      <button id="btnCssFn">.css(fn) 交替上色</button>
+      <button id="btnResetAll">重置本节样式</button>
+    </p>
+  </div>
+
+  <div class="card">
+    <p class="muted">位置/可见性选择器、.add/.not/.has、.find().end() 回退、.is 判断。</p>
+    <div id="adv">
+      <div class="item" data-tag="a"><span>A-1</span></div>
+      <div class="item" data-tag="b" hidden><span>B-2（hidden）</span></div>
+      <div class="item" data-tag="a"><span>A-3</span></div>
+      <div class="item" data-tag="c"><em>C-4</em></div>
+    </div>
+    <p>
+      <button id="btnPos">位置选择器（:first/:last/:eq）</button>
+      <button id="btnVis">可见性（:visible/:hidden）</button>
+      <button id="btnAddNot">集合运算（.add/.not/.has）</button>
+      <button id="btnFindEnd">find().end() 回退</button>
+      <button id="btnIs">.is(selector) 判断</button>
+    </p>
+  </div>
+
+  <div class="card">
+    <p class="muted">读写 API 对比：.text/.html/.val 与 .attr/.prop；.each vs .map/.get。</p>
+    <p>
+      <input id="ipt" value="hello" />
+      <input id="userHtml" placeholder="输入一段文本，如 <i>Hi</i>" />
+      <button id="btnText">.text/.html（演示）</button>
+      <button id="btnHtmlUnsafe">用 .html 注入上面的输入</button>
+      <button id="btnVal">.val() 读写</button>
+      <label><input id="ck" type="checkbox" /> 选中</label>
+      <button id="btnAttrProp">.attr vs .prop（checked）</button>
+      <button id="btnChkToggle">用 .prop 切换选中并对比</button>
+      <button id="btnDisableToggle">切换禁用（.prop disabled）</button>
+      <select id="sel">
+        <option value="A">A</option>
+        <option value="B">B</option>
+        <option value="C">C</option>
+      </select>
+      <button id="btnSelVal">读取/设置下拉值</button>
+      <a id="alink" href="#" title="demo">一个链接</a>
+      <button id="btnAttrSet">.attr 批量设置/移除</button>
+      <button id="btnMap">.each vs .map</button>
+    </p>
+    <div id="tx" class="item">初始 <b>HTML</b></div>
+    <pre id="out"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">链式进阶：链式栈 .end()、合并上一步 .addBack()、与打断链的场景。</p>
+    <div id="chainDemo">
+      <div class="cell p">P <span class="s">S1</span> <span class="s">S2</span></div>
+      <div class="cell p">Q <span class="s">S3</span></div>
+    </div>
+    <p>
+      <button id="btnEnd">end 多级回退</button>
+      <button id="btnAddBack">addBack 合并当前与上一步</button>
+      <button id="btnBreak">打断链（.get()）与恢复</button>
+    </p>
+    <pre id="chainOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">遍历选择器 API（基于 DOM 树关系）：.children()、.parent()、.parents()、.siblings()、.prev()、.next()、.prevAll()、.nextAll()、.prevUntil()、.nextUntil()、.closest()。</p>
+    <div id="traverseDemo" style="border:1px dashed #cbd5e1; border-radius:8px; padding:12px;">
+      <div class="ancestor" data-level="1">
+        <div class="parent" data-level="2">
+          <div class="target" data-id="target">目标元素</div>
+          <div class="sibling" data-sib="1">兄弟1</div>
+          <div class="sibling" data-sib="2">兄弟2</div>
+          <div class="child" data-child="1">子元素1</div>
+          <div class="child" data-child="2">子元素2</div>
+        </div>
+        <div class="uncle" data-level="2">叔父元素</div>
+      </div>
+    </div>
+    <p>
+      <button id="btnChildren">.children() 直接子元素</button>
+      <button id="btnParent">.parent() 直接父元素</button>
+      <button id="btnParents">.parents() 所有祖先</button>
+      <button id="btnSiblings">.siblings() 所有兄弟</button>
+      <button id="btnPrev">.prev() 前一个兄弟</button>
+      <button id="btnNext">.next() 后一个兄弟</button>
+      <button id="btnPrevAll">.prevAll() 前面所有兄弟</button>
+      <button id="btnNextAll">.nextAll() 后面所有兄弟</button>
+      <button id="btnPrevUntil">.prevUntil('.parent') 前面直到</button>
+      <button id="btnNextUntil">.nextUntil('.child') 后面直到</button>
+      <button id="btnClosest">.closest('.ancestor') 最近匹配祖先</button>
+      <button id="btnResetTraverse">重置</button>
+    </p>
+    <pre id="traverseOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">集合运算 API 完整版：.add()、.not()、.has()、.filter()、.slice()、.first()、.last()、.eq()、.is()、.map()、.each()、.get()、.toArray()、.contents()。</p>
+    <div id="setOpsComplete">
+      <div class="item-set" data-num="1" data-cat="A">项目1</div>
+      <div class="item-set" data-num="2" data-cat="B"><span>项目2</span></div>
+      <div class="item-set" data-num="3" data-cat="A hot">项目3</div>
+      <div class="item-set" data-num="4" data-cat="B"><em>项目4</em></div>
+      <div class="item-set" data-num="5" data-cat="A">项目5</div>
+      <div class="item-set" data-num="6" data-cat="C">项目6</div>
+    </div>
+    <p>
+      <button id="btnAddComplete">.add() 添加元素到集合</button>
+      <button id="btnNotComplete">.not() 排除元素</button>
+      <button id="btnHasComplete">.has() 包含特定后代的元素</button>
+      <button id="btnFilterComplete">.filter() 过滤集合</button>
+      <button id="btnSliceComplete">.slice(1,4) 切片子集</button>
+      <button id="btnFirstComplete">.first() 第一个</button>
+      <button id="btnLastComplete">.last() 最后一个</button>
+      <button id="btnEqComplete">.eq(2) 索引为2</button>
+      <button id="btnIsComplete">.is() 判断是否匹配</button>
+      <button id="btnMapComplete">.map() 映射到新值</button>
+      <button id="btnEachComplete">.each() 遍历执行</button>
+      <button id="btnGetComplete">.get() 转原生DOM数组</button>
+      <button id="btnToArrayComplete">.toArray() 转原生数组</button>
+      <button id="btnContentsComplete">.contents() 包含文本节点</button>
+      <button id="btnResetSetOps">重置</button>
+    </p>
+    <pre id="setOpsCompleteOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted"><strong>关于伪元素说明：</strong>jQuery 无法直接选择 CSS 伪元素（<code>::before</code>、<code>::after</code>、<code>::first-line</code>、<code>::first-letter</code>），因为它们不是 DOM 元素。但可以通过 jQuery 操作元素的 CSS 来间接影响伪元素样式。</p>
+    <div id="pseudoElementDemo" style="border:1px dashed #cbd5e1; border-radius:8px; padding:12px;">
+      <style>
+        #pseudoElementDemo .demo-box {
+          position: relative;
+          padding: 8px 12px;
+          margin: 8px 0;
+          border: 1px solid #e5e7eb;
+          border-radius: 6px;
+        }
+        #pseudoElementDemo .demo-box::before {
+          content: '::before';
+          position: absolute;
+          left: -80px;
+          top: 50%;
+          transform: translateY(-50%);
+          font-size: 12px;
+          color: #6b7280;
+        }
+        #pseudoElementDemo .demo-box::after {
+          content: '::after';
+          position: absolute;
+          right: -80px;
+          top: 50%;
+          transform: translateY(-50%);
+          font-size: 12px;
+          color: #6b7280;
+        }
+        #pseudoElementDemo .demo-box.pseudo-active::before {
+          content: '✓ before';
+          color: #10b981;
+        }
+        #pseudoElementDemo .demo-box.pseudo-active::after {
+          content: '✓ after';
+          color: #10b981;
+        }
+      </style>
+      <div class="demo-box" id="pseudoBox1">元素1</div>
+      <div class="demo-box" id="pseudoBox2">元素2</div>
+      <div class="demo-box" id="pseudoBox3">元素3</div>
+    </div>
+    <p>
+      <button id="btnPseudoBefore">通过类名影响 ::before</button>
+      <button id="btnPseudoAfter">通过类名影响 ::after</button>
+      <button id="btnPseudoCss">通过 .css() 设置伪元素样式（需 CSS 变量）</button>
+      <button id="btnResetPseudo">重置</button>
+    </p>
+    <pre id="pseudoElementOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">结构伪类完整版：<code>:first-child</code>、<code>:last-child</code>、<code>:only-child</code>、<code>:nth-child()</code>、<code>:nth-last-child()</code>、<code>:nth-of-type()</code>、<code>:nth-last-of-type()</code>、<code>:first-of-type</code>、<code>:last-of-type</code>、<code>:only-of-type</code>。</p>
+    <div id="structuralPseudoDemo" style="border:1px dashed #cbd5e1; border-radius:8px; padding:12px;">
+      <div class="struct-parent">
+        <div class="struct-item">第1个 div</div>
+        <span class="struct-item">第1个 span</span>
+        <div class="struct-item">第2个 div</div>
+        <div class="struct-item">第3个 div</div>
+        <span class="struct-item">第2个 span</span>
+        <div class="struct-item">第4个 div</div>
+        <div class="struct-item single">唯一子元素</div>
+      </div>
+    </div>
+    <p>
+      <button id="btnFirstChild">:first-child 第一个子元素</button>
+      <button id="btnLastChild">:last-child 最后一个子元素</button>
+      <button id="btnOnlyChild">:only-child 唯一子元素</button>
+      <button id="btnNthChild1">:nth-child(2) 第2个子元素</button>
+      <button id="btnNthChild2">:nth-child(odd) 奇数子元素</button>
+      <button id="btnNthChild3">:nth-child(even) 偶数子元素</button>
+      <button id="btnNthChild4">:nth-child(3n) 3的倍数</button>
+      <button id="btnNthLastChild">:nth-last-child(2) 倒数第2个</button>
+      <button id="btnFirstOfType">:first-of-type 第一个同类型</button>
+      <button id="btnLastOfType">:last-of-type 最后一个同类型</button>
+      <button id="btnNthOfType">:nth-of-type(2) 第2个同类型</button>
+      <button id="btnOnlyOfType">:only-of-type 唯一同类型</button>
+      <button id="btnResetStructural">重置</button>
+    </p>
+    <pre id="structuralPseudoOut"></pre>
+  </div>
+
+  <div class="card">
+    <p class="muted">选择器 API 完整版：基础选择器、组合选择器、属性选择器、伪类选择器、表单选择器、内容选择器。</p>
+    <div id="selectorComplete">
+      <div id="sel-id" class="sel-class">ID + Class</div>
+      <div class="sel-class" data-attr="value1">Class + 属性</div>
+      <div class="sel-class" data-attr="value2" data-status="active">多属性</div>
+      <div class="sel-group">
+        <span class="sel-child">子元素1</span>
+        <span class="sel-child">子元素2</span>
+        <div><span class="sel-descendant">后代元素</span></div>
+      </div>
+      <input type="text" class="sel-input" value="文本输入" />
+      <input type="checkbox" class="sel-checkbox" checked />
+      <input type="radio" name="group1" class="sel-radio" />
+      <select class="sel-select">
+        <option value="1">选项1</option>
+        <option value="2" selected>选项2</option>
+      </select>
+      <button type="button" class="sel-button">按钮</button>
+      <button type="submit" class="sel-submit">提交</button>
+      <div class="sel-empty"></div>
+      <div class="sel-parent">父元素<span>子元素</span></div>
+      <div class="sel-contains">包含文本的元素</div>
+    </div>
+    <p>
+      <button id="btnSelId">#sel-id ID选择器</button>
+      <button id="btnSelClass">.sel-class 类选择器</button>
+      <button id="btnSelTag">div 标签选择器</button>
+      <button id="btnSelAttr">[data-attr] 属性存在</button>
+      <button id="btnSelAttrEq">[data-attr="value1"] 属性等于</button>
+      <button id="btnSelAttrPrefix">[data-attr^="value"] 前缀</button>
+      <button id="btnSelAttrSuffix">[data-attr$="1"] 后缀</button>
+      <button id="btnSelAttrContains">[data-attr*="alue"] 包含</button>
+      <button id="btnSelChild">.sel-group > .sel-child 子代</button>
+      <button id="btnSelDescendant">.sel-group .sel-descendant 后代</button>
+      <button id="btnSelAdjacent">.sel-class + div 相邻兄弟</button>
+      <button id="btnSelGeneral">.sel-class ~ div 一般兄弟</button>
+      <button id="btnSelFirst">:first 第一个</button>
+      <button id="btnSelLast">:last 最后一个</button>
+      <button id="btnSelEq">:eq(1) 索引为1</button>
+      <button id="btnSelEven">:even 偶数索引</button>
+      <button id="btnSelOdd">:odd 奇数索引</button>
+      <button id="btnSelVisible">:visible 可见</button>
+      <button id="btnSelHidden">:hidden 隐藏</button>
+      <button id="btnSelNot">:not(.sel-class) 不匹配</button>
+      <button id="btnSelInput">:input 表单元素</button>
+      <button id="btnSelText">:text 文本输入</button>
+      <button id="btnSelCheckbox">:checkbox 复选框</button>
+      <button id="btnSelChecked">:checked 已选中</button>
+      <button id="btnSelDisabled">:disabled 禁用</button>
+      <button id="btnSelEnabled">:enabled 启用</button>
+      <button id="btnSelSelected">:selected 已选择</button>
+      <button id="btnSelEmpty">:empty 空元素</button>
+      <button id="btnSelParent">:parent 有子元素</button>
+      <button id="btnSelContains">:contains("文本") 包含文本</button>
+      <button id="btnSelHas">:has(span) 包含选择器</button>
+      <button id="btnResetSelectorComplete">重置</button>
+    </p>
+    <pre id="selectorCompleteOut"></pre>
+  </div>
+
+  <script src="https://cdn.bootcss.com/jquery/3.4.0/jquery.min.js"></script>
+  <script>
+    $('#btnSelect').on('click', function(){
+      // 选择器 + 过滤 + 链式 + data()
+      $('#list .item')
+        .filter(function(){ return Number($(this).data('id')) % 2 === 0; })
+        .addClass('on')
+        .append(' \u2714'); // 勾号
+    });
+
+    $('#btnReset').on('click', function(){
+      $('#list .item').removeClass('on').each(function(){
+        // 恢复文本（去掉末尾符号）
+        const t = $(this).text().replace(' \u2714','');
+        $(this).text(t);
+      });
+    });
+
+    // 位置与可见性
+    $('#btnPos').on('click', function(){
+      const $items = $('#adv .item').removeClass('on');
+      $items.first().addClass('on');
+      $items.last().addClass('on');
+      $items.eq(1).addClass('on');
+    });
+    $('#btnVis').on('click', function(){
+      const vis = $('#adv .item:visible').length;
+      const hid = $('#adv .item:hidden').length;
+      alert(':visible=' + vis + ' :hidden=' + hid);
+    });
+
+    // 集合运算：add/not/has
+    $('#btnAddNot').on('click', function(){
+      const $a = $('#adv .item[data-tag="a"]');
+      const $c = $('#adv .item').has('em');
+      $a.add($c).not(':hidden').addClass('on');
+    });
+
+    // find().end() 回退
+    $('#btnFindEnd').on('click', function(){
+      const $root = $('#adv');
+      $root.find('.item span').addClass('on').end().append('<div class="muted">已对 span 加标记</div>');
+    });
+
+    // .is 判断
+    $('#btnIs').on('click', function(){
+      alert($('#adv .item').first().is('[data-tag="a"]'));
+    });
+
+    // 读写对比
+    const $out = $('#out');
+    $('#btnText').on('click', function(){
+      const before = $('#tx').html();
+      $('#tx').text('<i>安全文本</i>'); // 作为纯文本
+      const after = $('#tx').text();
+      $out.text('html(before)=' + before + '\ntext(after)=' + after);
+    });
+    $('#btnHtmlUnsafe').on('click', function(){
+      const v = $('#userHtml').val();
+      $('#tx').html(v); // 演示：直接注入 HTML（真实项目中需小心 XSS）
+      $out.text('set html: ' + v);
+    });
+    $('#btnVal').on('click', function(){
+      const v = $('#ipt').val(); $out.text('val=' + v);
+    });
+    $('#btnAttrProp').on('click', function(){
+      $('#ck').attr('checked', true); // 仅设置属性，不一定改变当前状态
+      const a = $('#ck').attr('checked');
+      $('#ck').prop('checked', true); // 改变交互状态
+      const p = $('#ck').prop('checked');
+      $out.text('attr(checked)=' + a + ' | prop(checked)=' + p);
+    });
+    $('#btnChkToggle').on('click', function(){
+      const cur = $('#ck').prop('checked');
+      $('#ck').prop('checked', !cur);
+      $out.text('toggle checked -> attr=' + $('#ck').attr('checked') + ' | prop=' + $('#ck').prop('checked'));
+    });
+    $('#btnDisableToggle').on('click', function(){
+      const cur = $('#ipt').prop('disabled');
+      $('#ipt').prop('disabled', !cur);
+      $out.text('disabled -> attr=' + $('#ipt').attr('disabled') + ' | prop=' + $('#ipt').prop('disabled'));
+    });
+    $('#btnSelVal').on('click', function(){
+      const cur = $('#sel').val();
+      $('#sel').val(cur === 'A' ? 'C' : 'A');
+      $out.text('select val: before=' + cur + ' after=' + $('#sel').val());
+    });
+    $('#btnAttrSet').on('click', function(){
+      $('#alink').attr({ href: 'https://example.com', target: '_blank', title: 'updated' });
+      const t1 = $('#alink').attr('title');
+      $('#alink').removeAttr('title');
+      const t2 = $('#alink').attr('title');
+      $out.text('.attr set title=' + t1 + ' | removeAttr 后 title=' + t2 + ' | href=' + $('#alink').attr('href'));
+    });
+
+    // XSS 演示：不安全 vs 安全
+    $('#btnXssUnsafe').on('click', function(){
+      const v = $('#xssInput').val();
+      $('#xssTarget').html(v); // 不安全：会执行内联 onerror
+    });
+    $('#btnXssSafe').on('click', function(){
+      const v = $('#xssInput').val();
+      $('#xssTarget').text(v); // 安全：作为文本展示
+    });
+    $('#btnXssClear').on('click', function(){
+      $('#xssTarget').empty(); $('#xssLog').text('');
+    });
+    $('#btnMap').on('click', function(){
+      const eachList = [];
+      $('#list .item').each(function(i, el){ eachList.push($(el).text()); });
+      const mapList = $('#list .item').map(function(i, el){ return $(el).text(); }).get();
+      $out.text('.each -> ' + JSON.stringify(eachList) + '\n.map().get() -> ' + JSON.stringify(mapList));
+    });
+
+    // 链式进阶
+    const $chainOut = $('#chainOut');
+    function clog(msg){ $chainOut.text($chainOut.text() + msg + "\n"); }
+    $('#btnEnd').on('click', function(){
+      $('#chainDemo .p').removeClass('sel hl-bg bd');
+      $('#chainDemo .s').removeClass('sel hl-bg bd');
+      // 起点: .p → find('span.s') → filter('含S2') → end → end
+      $('#chainDemo .p')
+        .find('span.s')
+          .filter(function(){ return $(this).text()==='S2'; })
+            .addClass('sel hl-red') // 命中 S2
+          .end() // 回到 find 的结果: 所有 span.s
+            .addClass('bd')
+          .end() // 回到最初的 .p
+            .addClass('hl-bg');
+      clog('end(): 从 filter 返回到 find 结果，再返回到初始 .p');
+    });
+    $('#btnAddBack').on('click', function(){
+      $('#chainDemo .p, #chainDemo .s').removeClass('sel hl-bg bd');
+      // addBack: 把上一步集合与当前集合合并
+      $('#chainDemo .p')
+        .find('span.s')
+          .addBack() // 将 .p 合并到当前集合
+          .addClass('sel');
+      clog('addBack(): 当前 span.s 与上一步 .p 一并高亮');
+    });
+    $('#btnBreak').on('click', function(){
+      $chainOut.text('');
+      const $spans = $('#chainDemo .p').find('span.s');
+      const arr = $spans.map(function(i,el){ return $(el).text(); }).get(); // .get() → 变成原生数组
+      clog('get() 后得到原生数组: [' + arr.join(', ') + ']');
+      // 恢复链：重新用 $() 包裹
+      $(arr.map(t => '<span>'+t+'</span>')).addClass('bd'); // 仅演示：对新包装集合加类
+      clog('恢复链：用 $() 重新包裹（此处仅演示）');
+    });
+
+    // 组合与兄弟
+    function clearCombo(){ $('#combo .it').removeClass('sel'); }
+    $('#btnDesc').on('click', function(){ clearCombo(); $('#combo .group .it').addClass('sel'); });
+    $('#btnChild').on('click', function(){ clearCombo(); $('#combo .group > .it').addClass('sel'); });
+    $('#btnAdj').on('click', function(){ clearCombo(); $('#combo .it + .it').addClass('sel'); });
+    $('#btnGen').on('click', function(){ clearCombo(); $('#combo .it ~ .it').addClass('sel'); });
+
+    // 属性选择器
+    function clearAttr(){ $('#attr .cell').removeClass('sel'); }
+    $('#btnEq').on('click', function(){ clearAttr(); $('#attr [data-status="error"]').addClass('sel'); });
+    $('#btnPrefix').on('click', function(){ clearAttr(); $('#attr [data-id^="B"]').addClass('sel'); });
+    $('#btnSuffix').on('click', function(){ clearAttr(); $('#attr [data-id$="9"]').addClass('sel'); });
+    $('#btnContainsAttr').on('click', function(){ clearAttr(); $('#attr [data-role*="admin"]').addClass('sel'); });
+    $('#btnWord').on('click', function(){ clearAttr(); $('#attr [title~="hot"]').addClass('sel'); });
+    $('#btnLang').on('click', function(){ clearAttr(); $('#attr [lang|="en"]').addClass('sel'); });
+    $('#btnCase').on('click', function(){ clearAttr(); $('#attr [data-color="blue" i]').addClass('sel'); });
+
+    // 表单/状态选择器
+    function clearFormSel(){ $('#formSel :input, #formSel *').removeClass('sel'); }
+    $('#btnAllInput').on('click', function(){ clearFormSel(); $('#formSel :input').addClass('sel'); });
+    $('#btnTextSel').on('click', function(){ clearFormSel(); $('#formSel :text').addClass('sel'); });
+    $('#btnChecked').on('click', function(){ clearFormSel(); $('#formSel :checkbox:checked').addClass('sel'); });
+    $('#btnDisabled').on('click', function(){ clearFormSel(); $('#formSel :disabled').addClass('sel'); });
+    $('#btnFocus').on('click', function(){ clearFormSel(); $('#focusMe').focus(); setTimeout(function(){ $(':focus').addClass('sel'); }, 0); });
+
+    // 内容/结构伪类
+    function clearPseudo(){ $('#pseudo .cell').removeClass('sel'); }
+    $('#btnContains').on('click', function(){ clearPseudo(); $('#pseudo .cell:contains("文")').addClass('sel'); });
+    $('#btnHas').on('click', function(){ clearPseudo(); $('#pseudo .cell:has(em)').addClass('sel'); });
+    $('#btnEmpty').on('click', function(){ clearPseudo(); $('#pseudo .cell:empty').addClass('sel'); });
+    $('#btnParent').on('click', function(){ clearPseudo(); $('#pseudo .cell:parent').addClass('sel'); });
+
+    // CSS 变化
+    function clearCss(){ $('#csschg .box2').removeClass('hl-red hl-bg bd').attr('style',''); }
+    $('#btnClassOn').on('click', function(){ $('#csschg .box2').addClass('hl-red bd'); });
+    $('#btnClassBg').on('click', function(){ $('#csschg .box2').toggleClass('hl-bg'); });
+    $('#btnCssSet').on('click', function(){ $('#csschg .box2').css({ fontSize: '14px', letterSpacing: '1px' }); });
+    $('#btnCssFn').on('click', function(){
+      $('#csschg .box2').css('background-color', function(i){ return i % 2 ? '#fef3c7' : '#e0f2fe'; });
+    });
+    $('#btnResetAll').on('click', function(){ clearCss(); });
+
+    // 集合运算与子集
+    function clearSet(){ $('#setOps .cell').removeClass('sel hl-red hl-bg bd'); $('#setOut').text(''); }
+    function dump($jq, title){
+      const list = $jq.map(function(i,el){ return $(el).text().trim(); }).get();
+      $('#setOut').text(title + ' -> [' + list.join(', ') + '] (count=' + list.length + ')');
+    }
+    $('#btnAddSel').on('click', function(){
+      clearSet();
+      const $base = $('#setOps .cell').filter('[data-cat*="fruit"]');
+      const $res = $base.add('#setOps .cell[data-cat~="hot"]');
+      $res.addClass('sel');
+      dump($res, 'fruit.add(.hot)');
+    });
+    $('#btnAddEl').on('click', function(){
+      clearSet();
+      const $base = $('#setOps .cell').filter('[data-cat*="fruit"]');
+      const el = document.querySelector('#setOps .cell:last-child');
+      const $res = $base.add(el);
+      $res.addClass('sel');
+      dump($res, 'add(单个 DOM 元素)');
+    });
+    $('#btnNot').on('click', function(){
+      clearSet();
+      const $res = $('#setOps .cell').not('[data-cat*="veg"]');
+      $res.addClass('sel');
+      dump($res, 'not(去除含 veg)');
+    });
+    $('#btnHasDesc').on('click', function(){
+      clearSet();
+      const $res = $('#setOps .cell').has('em');
+      $res.addClass('hl-red');
+      dump($res, 'has(em)');
+    });
+    $('#btnFilterSel').on('click', function(){
+      clearSet();
+      const $res = $('#setOps .cell').filter('[data-cat*="fruit"]');
+      $res.addClass('bd');
+      dump($res, 'filter(选择器)');
+    });
+    $('#btnFilterFn').on('click', function(){
+      clearSet();
+      const $res = $('#setOps .cell').filter(function(){ return $(this).text().includes('椒'); });
+      $res.addClass('hl-bg');
+      dump($res, 'filter(fn 文本含“椒”)');
+    });
+    $('#btnSubset').on('click', function(){
+      clearSet();
+      const $all = $('#setOps .cell');
+      $all.first().addClass('sel');
+      $all.last().addClass('hl-bg');
+      $all.eq(2).addClass('hl-red');
+      $all.slice(1,4).addClass('bd');
+      dump($all, 'first/last/eq(2)/slice(1,4) 高亮不同子集');
+    });
+    $('#btnIsTest').on('click', function(){
+      const anyHas = $('#setOps .cell').is(':contains(梨)');
+      $('#setOut').text(".is(':contains(梨)') -> " + anyHas);
+    });
+    $('#btnResetSet').on('click', function(){ clearSet(); });
+
+    // 更多选择器补充
+    function clearMore(){
+      $('#moreSel .blk').removeClass('sel').attr('style', function(i, old){ return (old||'').replace(/background:[^;]+;?/g,''); });
+      // 使用选择器方式清理 :root 与 #root 的演示样式
+      $(':root').css({ outline: '', boxShadow: '', 'box-shadow': '' });
+      $('#root').css({ outline: '', boxShadow: '', 'box-shadow': '' });
+    }
+    $('#btnNth').on('click', function(){
+      clearMore();
+      $('#structBox .blk:nth-child(2)').addClass('sel');
+      $('#structBox .blk:first-child').css('background', '#fef3c7');
+      $('#structBox .blk:only-child').addClass('sel'); // 若存在 only-child
+    });
+    $('#btnHeader').on('click', function(){
+      clearMore();
+      $('#headerBox :header').addClass('sel');
+    });
+    $('#btnFormKinds').on('click', function(){
+      clearMore();
+      $('#formBox :radio, #formBox :checkbox, #formBox :file, #formBox :button, #formBox :submit, #formBox option:selected').addClass('sel');
+    });
+    $('#btnTarget').on('click', function(){
+      clearMore();
+      location.hash = '#t1';
+      setTimeout(function(){ $('#moreSel :target').css('background', '#e0f2fe').addClass('sel'); }, 0);
+    });
+    $('#btnRoot').on('click', function(){
+      clearMore();
+      // jQuery 选择器方式：高亮文档根 :root（<html>）
+      $(':root').css('box-shadow', 'inset 0 0 0 4px #60a5fa');
+    });
+    $('#btnRootId').on('click', function(){
+      clearMore();
+      // 高亮自定义根元素 #root，便于与 :root 区分
+      $('#root').addClass('sel').css('box-shadow', '0 0 0 3px #34d399');
+    });
+    $('#btnAnimated').on('click', function(){
+      clearMore();
+      // 明显动画：为每个块做左右位移 + 透明度变化，并加入错位（stagger）
+      const $blks = $('#structBox .blk');
+      $blks.css('position', 'relative');
+      $blks.each(function(i, el){
+        const $el = $(el);
+        $el.addClass('sel');
+        $el
+          .delay(i * 120)
+          .animate({ left: '+=100', opacity: 0.3 }, 260)
+          .animate({ left: '-=100', opacity: 1 }, 260)
+          .animate({ left: '+=50' }, 160)
+          .animate({ left: '-=50' }, 160);
+      });
+      setTimeout(function(){
+        const count = $('#moreSel :animated').length;
+        alert(':animated 命中元素数 = ' + count);
+      }, 80);
+    });
+    $('#btnMoreReset').on('click', function(){ clearMore(); });
+
+    // ============================================
+    // 遍历选择器 API
+    // ============================================
+    function clearTraverse(){
+      $('#traverseDemo *').removeClass('sel on hl-red hl-bg bd');
+      $('#traverseOut').text('');
+    }
+    function logTraverse(msg){
+      const old = $('#traverseOut').text();
+      $('#traverseOut').text(old + msg + '\n');
+    }
+
+    $('#btnChildren').on('click', function(){
+      clearTraverse();
+      const $target = $('#traverseDemo .target');
+      const $children = $target.children();
+      $children.addClass('sel');
+      logTraverse('.children() 数量: ' + $children.length + ' -> [' + $children.map(function(){ return $(this).text().trim(); }).get().join(', ') + ']');
+    });
+
+    $('#btnParent').on('click', function(){
+      clearTraverse();
+      const $target = $('#traverseDemo .target');
+      const $parent = $target.parent();
+      $parent.addClass('sel');
+      logTraverse('.parent() -> ' + $parent.prop('tagName') + ' (data-level=' + $parent.data('level') + ')');
+    });
+
+    $('#btnParents').on('click', function(){
+      clearTraverse();
+      const $target = $('#traverseDemo .target');
+      const $parents = $target.parents();
+      $parents.addClass('sel');
+      const tags = $parents.map(function(){ return $(this).prop('tagName'); }).get();
+      logTraverse('.parents() 数量: ' + $parents.length + ' -> [' + tags.join(', ') + ']');
+    });
+
+    $('#btnSiblings').on('click', function(){
+      clearTraverse();
+      const $target = $('#traverseDemo .target');
+      const $siblings = $target.siblings();
+      $siblings.addClass('sel');
+      logTraverse('.siblings() 数量: ' + $siblings.length + ' -> [' + $siblings.map(function(){ return $(this).text().trim(); }).get().join(', ') + ']');
+    });
+
+    $('#btnPrev').on('click', function(){
+      clearTraverse();
+      const $target = $('#traverseDemo .target');
+      const $prev = $target.prev();
+      if($prev.length) $prev.addClass('sel');
+      logTraverse('.prev() -> ' + ($prev.length ? $prev.text().trim() : '无'));
+    });
+
+    $('#btnNext').on('click', function(){
+      clearTraverse();
+      const $target = $('#traverseDemo .target');
+      const $next = $target.next();
+      if($next.length) $next.addClass('sel');
+      logTraverse('.next() -> ' + ($next.length ? $next.text().trim() : '无'));
+    });
+
+    $('#btnPrevAll').on('click', function(){
+      clearTraverse();
+      const $target = $('#traverseDemo .target');
+      const $prevAll = $target.prevAll();
+      $prevAll.addClass('sel');
+      logTraverse('.prevAll() 数量: ' + $prevAll.length + ' -> [' + $prevAll.map(function(){ return $(this).text().trim(); }).get().join(', ') + ']');
+    });
+
+    $('#btnNextAll').on('click', function(){
+      clearTraverse();
+      const $target = $('#traverseDemo .target');
+      const $nextAll = $target.nextAll();
+      $nextAll.addClass('sel');
+      logTraverse('.nextAll() 数量: ' + $nextAll.length + ' -> [' + $nextAll.map(function(){ return $(this).text().trim(); }).get().join(', ') + ']');
+    });
+
+    $('#btnPrevUntil').on('click', function(){
+      clearTraverse();
+      const $target = $('#traverseDemo .target');
+      const $prevUntil = $target.prevAll().not('.parent').addBack();
+      $prevUntil.addClass('sel');
+      logTraverse('.prevUntil(".parent") -> 前面的兄弟（不含.parent）');
+    });
+
+    $('#btnNextUntil').on('click', function(){
+      clearTraverse();
+      const $target = $('#traverseDemo .target');
+      const $nextUntil = $target.nextUntil('.child');
+      $nextUntil.addClass('sel');
+      logTraverse('.nextUntil(".child") 数量: ' + $nextUntil.length + ' -> [' + $nextUntil.map(function(){ return $(this).text().trim(); }).get().join(', ') + ']');
+    });
+
+    $('#btnClosest').on('click', function(){
+      clearTraverse();
+      const $target = $('#traverseDemo .target');
+      const $closest = $target.closest('.ancestor');
+      $closest.addClass('sel');
+      logTraverse('.closest(".ancestor") -> ' + $closest.prop('tagName') + ' (data-level=' + $closest.data('level') + ')');
+    });
+
+    $('#btnResetTraverse').on('click', function(){ clearTraverse(); });
+
+    // ============================================
+    // 集合运算 API 完整版
+    // ============================================
+    function clearSetOpsComplete(){
+      $('#setOpsComplete .item-set').removeClass('sel hl-red hl-bg bd');
+      $('#setOpsCompleteOut').text('');
+    }
+    function logSetOps(msg){
+      const old = $('#setOpsCompleteOut').text();
+      $('#setOpsCompleteOut').text(old + msg + '\n');
+    }
+
+    $('#btnAddComplete').on('click', function(){
+      clearSetOpsComplete();
+      const $base = $('#setOpsComplete .item-set[data-cat="A"]');
+      const $added = $base.add('#setOpsComplete .item-set[data-cat="B"]');
+      $added.addClass('sel');
+      logSetOps('.add() 合并集合: A + B -> 数量=' + $added.length);
+    });
+
+    $('#btnNotComplete').on('click', function(){
+      clearSetOpsComplete();
+      const $all = $('#setOpsComplete .item-set');
+      const $not = $all.not('[data-cat="C"]');
+      $not.addClass('sel');
+      logSetOps('.not() 排除: 排除data-cat="C" -> 数量=' + $not.length);
+    });
+
+    $('#btnHasComplete').on('click', function(){
+      clearSetOpsComplete();
+      const $all = $('#setOpsComplete .item-set');
+      const $has = $all.has('em');
+      $has.addClass('sel');
+      logSetOps('.has() 包含后代: 包含<em>的元素 -> 数量=' + $has.length);
+    });
+
+    $('#btnFilterComplete').on('click', function(){
+      clearSetOpsComplete();
+      const $all = $('#setOpsComplete .item-set');
+      const $filtered = $all.filter(function(){
+        return $(this).data('cat').includes('hot');
+      });
+      $filtered.addClass('sel');
+      logSetOps('.filter(fn) 过滤: data-cat包含"hot" -> 数量=' + $filtered.length);
+    });
+
+    $('#btnSliceComplete').on('click', function(){
+      clearSetOpsComplete();
+      const $all = $('#setOpsComplete .item-set');
+      const $slice = $all.slice(1, 4);
+      $slice.addClass('sel');
+      logSetOps('.slice(1,4) 切片: 索引1到3 -> 数量=' + $slice.length);
+    });
+
+    $('#btnFirstComplete').on('click', function(){
+      clearSetOpsComplete();
+      const $all = $('#setOpsComplete .item-set');
+      const $first = $all.first();
+      $first.addClass('sel');
+      logSetOps('.first() 第一个 -> ' + $first.text());
+    });
+
+    $('#btnLastComplete').on('click', function(){
+      clearSetOpsComplete();
+      const $all = $('#setOpsComplete .item-set');
+      const $last = $all.last();
+      $last.addClass('sel');
+      logSetOps('.last() 最后一个 -> ' + $last.text());
+    });
+
+    $('#btnEqComplete').on('click', function(){
+      clearSetOpsComplete();
+      const $all = $('#setOpsComplete .item-set');
+      const $eq = $all.eq(2);
+      $eq.addClass('sel');
+      logSetOps('.eq(2) 索引为2 -> ' + $eq.text());
+    });
+
+    $('#btnIsComplete').on('click', function(){
+      const $all = $('#setOpsComplete .item-set');
+      const isMatch = $all.first().is('[data-cat="A"]');
+      logSetOps('.is() 判断: 第一个是否匹配[data-cat="A"] -> ' + isMatch);
+    });
+
+    $('#btnMapComplete').on('click', function(){
+      const $all = $('#setOpsComplete .item-set');
+      const mapped = $all.map(function(i, el){
+        return $(el).data('num') * 2;
+      }).get();
+      logSetOps('.map() 映射: data-num * 2 -> [' + mapped.join(', ') + ']');
+    });
+
+    $('#btnEachComplete').on('click', function(){
+      clearSetOpsComplete();
+      let count = 0;
+      $('#setOpsComplete .item-set').each(function(i, el){
+        if(i % 2 === 0){
+          $(el).addClass('sel');
+          count++;
+        }
+      });
+      logSetOps('.each() 遍历: 偶数索引元素高亮 -> 数量=' + count);
+    });
+
+    $('#btnGetComplete').on('click', function(){
+      const $all = $('#setOpsComplete .item-set');
+      const nativeArray = $all.get();
+      const isArray = Array.isArray(nativeArray);
+      logSetOps('.get() 转原生数组: 是数组=' + isArray + ', 长度=' + nativeArray.length);
+    });
+
+    $('#btnToArrayComplete').on('click', function(){
+      const $all = $('#setOpsComplete .item-set');
+      const nativeArray = $all.toArray();
+      const isArray = Array.isArray(nativeArray);
+      logSetOps('.toArray() 转原生数组: 是数组=' + isArray + ', 长度=' + nativeArray.length);
+    });
+
+    $('#btnContentsComplete').on('click', function(){
+      clearSetOpsComplete();
+      const $parent = $('#setOpsComplete .item-set').first();
+      const $contents = $parent.contents();
+      const textNodes = $contents.filter(function(){
+        return this.nodeType === 3; // 文本节点
+      }).length;
+      logSetOps('.contents() 内容: 包含文本节点, 总数=' + $contents.length + ', 文本节点=' + textNodes);
+    });
+
+    $('#btnResetSetOps').on('click', function(){ clearSetOpsComplete(); });
+
+    // ============================================
+    // 选择器 API 完整版
+    // ============================================
+    function clearSelectorComplete(){
+      $('#selectorComplete *').removeClass('sel hl-red hl-bg bd');
+      $('#selectorCompleteOut').text('');
+    }
+    function logSelector(msg){
+      const old = $('#selectorCompleteOut').text();
+      $('#selectorCompleteOut').text(old + msg + '\n');
+    }
+
+    $('#btnSelId').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete #sel-id').addClass('sel');
+      logSelector('#sel-id ID选择器 -> 1个元素');
+    });
+
+    $('#btnSelClass').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete .sel-class').addClass('sel');
+      logSelector('.sel-class 类选择器 -> ' + $('#selectorComplete .sel-class').length + '个元素');
+    });
+
+    $('#btnSelTag').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete div').addClass('sel');
+      logSelector('div 标签选择器 -> ' + $('#selectorComplete div').length + '个元素');
+    });
+
+    $('#btnSelAttr').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete [data-attr]').addClass('sel');
+      logSelector('[data-attr] 属性存在 -> ' + $('#selectorComplete [data-attr]').length + '个元素');
+    });
+
+    $('#btnSelAttrEq').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete [data-attr="value1"]').addClass('sel');
+      logSelector('[data-attr="value1"] 属性等于 -> 1个元素');
+    });
+
+    $('#btnSelAttrPrefix').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete [data-attr^="value"]').addClass('sel');
+      logSelector('[data-attr^="value"] 前缀 -> ' + $('#selectorComplete [data-attr^="value"]').length + '个元素');
+    });
+
+    $('#btnSelAttrSuffix').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete [data-attr$="1"]').addClass('sel');
+      logSelector('[data-attr$="1"] 后缀 -> 1个元素');
+    });
+
+    $('#btnSelAttrContains').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete [data-attr*="alue"]').addClass('sel');
+      logSelector('[data-attr*="alue"] 包含 -> ' + $('#selectorComplete [data-attr*="alue"]').length + '个元素');
+    });
+
+    $('#btnSelChild').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete .sel-group > .sel-child').addClass('sel');
+      logSelector('.sel-group > .sel-child 子代 -> ' + $('#selectorComplete .sel-group > .sel-child').length + '个元素');
+    });
+
+    $('#btnSelDescendant').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete .sel-group .sel-descendant').addClass('sel');
+      logSelector('.sel-group .sel-descendant 后代 -> 1个元素');
+    });
+
+    $('#btnSelAdjacent').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete .sel-class + div').addClass('sel');
+      logSelector('.sel-class + div 相邻兄弟 -> ' + $('#selectorComplete .sel-class + div').length + '个元素');
+    });
+
+    $('#btnSelGeneral').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete .sel-class ~ div').addClass('sel');
+      logSelector('.sel-class ~ div 一般兄弟 -> ' + $('#selectorComplete .sel-class ~ div').length + '个元素');
+    });
+
+    $('#btnSelFirst').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete div:first').addClass('sel');
+      logSelector(':first 第一个 -> 1个元素');
+    });
+
+    $('#btnSelLast').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete div:last').addClass('sel');
+      logSelector(':last 最后一个 -> 1个元素');
+    });
+
+    $('#btnSelEq').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete div:eq(1)').addClass('sel');
+      logSelector(':eq(1) 索引为1 -> 1个元素');
+    });
+
+    $('#btnSelEven').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete div:even').addClass('sel');
+      logSelector(':even 偶数索引 -> ' + $('#selectorComplete div:even').length + '个元素');
+    });
+
+    $('#btnSelOdd').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete div:odd').addClass('sel');
+      logSelector(':odd 奇数索引 -> ' + $('#selectorComplete div:odd').length + '个元素');
+    });
+
+    $('#btnSelVisible').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete *:visible').addClass('sel');
+      logSelector(':visible 可见元素 -> ' + $('#selectorComplete *:visible').length + '个元素');
+    });
+
+    $('#btnSelHidden').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete *:hidden').addClass('sel');
+      logSelector(':hidden 隐藏元素 -> ' + $('#selectorComplete *:hidden').length + '个元素');
+    });
+
+    $('#btnSelNot').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete div:not(.sel-class)').addClass('sel');
+      logSelector(':not(.sel-class) 不匹配 -> ' + $('#selectorComplete div:not(.sel-class)').length + '个元素');
+    });
+
+    $('#btnSelInput').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete :input').addClass('sel');
+      logSelector(':input 表单元素 -> ' + $('#selectorComplete :input').length + '个元素');
+    });
+
+    $('#btnSelText').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete :text').addClass('sel');
+      logSelector(':text 文本输入 -> ' + $('#selectorComplete :text').length + '个元素');
+    });
+
+    $('#btnSelCheckbox').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete :checkbox').addClass('sel');
+      logSelector(':checkbox 复选框 -> ' + $('#selectorComplete :checkbox').length + '个元素');
+    });
+
+    $('#btnSelChecked').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete :checked').addClass('sel');
+      logSelector(':checked 已选中 -> ' + $('#selectorComplete :checked').length + '个元素');
+    });
+
+    $('#btnSelDisabled').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete :disabled').addClass('sel');
+      logSelector(':disabled 禁用 -> ' + $('#selectorComplete :disabled').length + '个元素');
+    });
+
+    $('#btnSelEnabled').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete :enabled').addClass('sel');
+      logSelector(':enabled 启用 -> ' + $('#selectorComplete :enabled').length + '个元素');
+    });
+
+    $('#btnSelSelected').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete :selected').addClass('sel');
+      logSelector(':selected 已选择 -> ' + $('#selectorComplete :selected').length + '个元素');
+    });
+
+    $('#btnSelEmpty').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete :empty').addClass('sel');
+      logSelector(':empty 空元素 -> ' + $('#selectorComplete :empty').length + '个元素');
+    });
+
+    $('#btnSelParent').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete :parent').addClass('sel');
+      logSelector(':parent 有子元素 -> ' + $('#selectorComplete :parent').length + '个元素');
+    });
+
+    $('#btnSelContains').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete :contains("文本")').addClass('sel');
+      logSelector(':contains("文本") 包含文本 -> ' + $('#selectorComplete :contains("文本")').length + '个元素');
+    });
+
+    $('#btnSelHas').on('click', function(){
+      clearSelectorComplete();
+      $('#selectorComplete :has(span)').addClass('sel');
+      logSelector(':has(span) 包含选择器 -> ' + $('#selectorComplete :has(span)').length + '个元素');
+    });
+
+    $('#btnResetSelectorComplete').on('click', function(){ clearSelectorComplete(); });
+
+    // ============================================
+    // 伪元素操作说明
+    // ============================================
+    function clearPseudoElement(){
+      $('#pseudoElementDemo .demo-box').removeClass('pseudo-active').css('--pseudo-color', '');
+      $('#pseudoElementOut').text('');
+    }
+    function logPseudoElement(msg){
+      const old = $('#pseudoElementOut').text();
+      $('#pseudoElementOut').text(old + msg + '\n');
+    }
+
+    $('#btnPseudoBefore').on('click', function(){
+      clearPseudoElement();
+      $('#pseudoElementDemo .demo-box').addClass('pseudo-active');
+      logPseudoElement('通过添加类名影响 ::before 和 ::after 样式');
+      logPseudoElement('注意：jQuery 无法直接选择伪元素，只能通过操作元素本身来影响伪元素');
+    });
+
+    $('#btnPseudoAfter').on('click', function(){
+      clearPseudoElement();
+      $('#pseudoElementDemo .demo-box').addClass('pseudo-active');
+      logPseudoElement('同上：通过类名影响伪元素');
+    });
+
+    $('#btnPseudoCss').on('click', function(){
+      clearPseudoElement();
+      // 通过 CSS 变量间接控制伪元素
+      $('#pseudoElementDemo .demo-box').css('--pseudo-color', '#ef4444');
+      logPseudoElement('通过 CSS 变量设置伪元素样式（需要在 CSS 中使用 var(--pseudo-color)）');
+      logPseudoElement('注意：直接 .css("::before", {...}) 无法工作，必须通过 CSS 变量或类名');
+    });
+
+    $('#btnResetPseudo').on('click', function(){ clearPseudoElement(); });
+
+    // ============================================
+    // 结构伪类完整版
+    // ============================================
+    function clearStructuralPseudo(){
+      $('#structuralPseudoDemo .struct-item').removeClass('sel hl-red hl-bg bd');
+      $('#structuralPseudoOut').text('');
+    }
+    function logStructural(msg){
+      const old = $('#structuralPseudoOut').text();
+      $('#structuralPseudoOut').text(old + msg + '\n');
+    }
+
+    $('#btnFirstChild').on('click', function(){
+      clearStructuralPseudo();
+      const $els = $('#structuralPseudoDemo .struct-item:first-child');
+      $els.addClass('sel');
+      logStructural(':first-child 第一个子元素 -> ' + $els.length + '个');
+    });
+
+    $('#btnLastChild').on('click', function(){
+      clearStructuralPseudo();
+      const $els = $('#structuralPseudoDemo .struct-item:last-child');
+      $els.addClass('sel');
+      logStructural(':last-child 最后一个子元素 -> ' + $els.length + '个');
+    });
+
+    $('#btnOnlyChild').on('click', function(){
+      clearStructuralPseudo();
+      const $els = $('#structuralPseudoDemo .struct-item:only-child');
+      $els.addClass('sel');
+      logStructural(':only-child 唯一子元素 -> ' + $els.length + '个');
+    });
+
+    $('#btnNthChild1').on('click', function(){
+      clearStructuralPseudo();
+      const $els = $('#structuralPseudoDemo .struct-item:nth-child(2)');
+      $els.addClass('sel');
+      logStructural(':nth-child(2) 第2个子元素 -> ' + $els.length + '个');
+    });
+
+    $('#btnNthChild2').on('click', function(){
+      clearStructuralPseudo();
+      const $els = $('#structuralPseudoDemo .struct-item:nth-child(odd)');
+      $els.addClass('sel');
+      logStructural(':nth-child(odd) 奇数子元素 -> ' + $els.length + '个');
+    });
+
+    $('#btnNthChild3').on('click', function(){
+      clearStructuralPseudo();
+      const $els = $('#structuralPseudoDemo .struct-item:nth-child(even)');
+      $els.addClass('sel');
+      logStructural(':nth-child(even) 偶数子元素 -> ' + $els.length + '个');
+    });
+
+    $('#btnNthChild4').on('click', function(){
+      clearStructuralPseudo();
+      const $els = $('#structuralPseudoDemo .struct-item:nth-child(3n)');
+      $els.addClass('sel');
+      logStructural(':nth-child(3n) 3的倍数子元素 -> ' + $els.length + '个');
+    });
+
+    $('#btnNthLastChild').on('click', function(){
+      clearStructuralPseudo();
+      const $els = $('#structuralPseudoDemo .struct-item:nth-last-child(2)');
+      $els.addClass('sel');
+      logStructural(':nth-last-child(2) 倒数第2个子元素 -> ' + $els.length + '个');
+    });
+
+    $('#btnFirstOfType').on('click', function(){
+      clearStructuralPseudo();
+      const $divs = $('#structuralPseudoDemo div:first-of-type');
+      const $spans = $('#structuralPseudoDemo span:first-of-type');
+      $divs.add($spans).addClass('sel');
+      logStructural(':first-of-type 第一个同类型 -> div: ' + $divs.length + ', span: ' + $spans.length);
+    });
+
+    $('#btnLastOfType').on('click', function(){
+      clearStructuralPseudo();
+      const $divs = $('#structuralPseudoDemo div:last-of-type');
+      const $spans = $('#structuralPseudoDemo span:last-of-type');
+      $divs.add($spans).addClass('sel');
+      logStructural(':last-of-type 最后一个同类型 -> div: ' + $divs.length + ', span: ' + $spans.length);
+    });
+
+    $('#btnNthOfType').on('click', function(){
+      clearStructuralPseudo();
+      const $els = $('#structuralPseudoDemo div:nth-of-type(2)');
+      $els.addClass('sel');
+      logStructural(':nth-of-type(2) 第2个同类型 -> ' + $els.length + '个');
+    });
+
+    $('#btnOnlyOfType').on('click', function(){
+      clearStructuralPseudo();
+      // 注意：这里需要单独查找，因为不同类型
+      const $divs = $('#structuralPseudoDemo div:only-of-type');
+      const $spans = $('#structuralPseudoDemo span:only-of-type');
+      $divs.add($spans).addClass('sel');
+      logStructural(':only-of-type 唯一同类型 -> div: ' + $divs.length + ', span: ' + $spans.length);
+    });
+
+    $('#btnResetStructural').on('click', function(){ clearStructuralPseudo(); });
+  </script>
+</body>
+</html>
+
+
